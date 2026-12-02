@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#17362b">
+  <meta name="description" content="素材を集め、錬金し、依頼を納品する。小さな工房を育てる錬金術のインクリメンタルゲーム。">
+  <title>Alchemist | 錬金術工房</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="js/main.mjs"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell mast-inner">
+      <div class="brand">
+        <span class="brand-mark" id="brand-mark"></span>
+        <div><h1>Alchemist</h1><span id="title" class="rank">駆け出しの錬金術師</span></div>
+      </div>
+      <div class="readouts">
+        <div class="money-readout"><span class="readout-label">所持金</span><strong><span id="money">0</span><small> G</small></strong></div>
+        <div class="time-readout"><span class="readout-label">プレイ時間</span><strong id="time">00:00</strong></div>
+      </div>
+      <button id="menu-toggle" popovertarget="workshop-menu" aria-label="工房メニュー">⋯</button>
+      <div id="workshop-menu" popover>
+        <p>このゲームは保存されません。再読み込みすると最初から始まります。</p>
+        <button class="subtle" id="open-record" hidden>クリア記録</button>
+        <button class="subtle" id="restart">最初からやり直す</button>
+      </div>
+    </div>
+    <div class="goal-wrap">
+      <button id="next-goal" class="shell goal-strip">
+        <span class="goal-icon" id="goal-icon"></span>
+        <span class="goal-name"><small id="goal-caption">次の目標</small><b id="goal-name">深緑の森を解放</b></span>
+        <span class="goal-progress" id="goal-progress" aria-hidden="true"><i></i></span>
+        <span class="goal-value" id="goal-value">0 / 6.5K G</span>
+      </button>
+    </div>
+  </header>
+  <main class="shell" id="game-content">
+    <noscript>プレイするには JavaScript を有効にしてください。</noscript>
+    <div id="start-note" class="notice"><span>採集 → 錬金 → 納品で工房を育てよう。ゲームは保存されません。</span><button data-action="dismiss-note" aria-label="案内を閉じる">×</button></div>
+    <section id="gather-view" aria-labelledby="gather-heading"></section>
+    <section id="craft-view" aria-labelledby="craft-heading" hidden></section>
+    <section id="orders-view" aria-labelledby="orders-heading" hidden></section>
+  </main>
+  <nav class="bottom" aria-label="工房の操作">
+    <div class="shell nav-inner">
+      <button data-tab="gather" aria-current="page"><span class="nav-icon" data-icon="gather"></span><span>収集</span></button>
+      <button data-tab="craft"><span class="nav-icon" data-icon="craft"></span><span>錬金</span></button>
+      <button data-tab="orders"><span class="nav-icon" data-icon="orders"></span><span>依頼</span><b id="ready-count" hidden></b></button>
+    </div>
+  </nav>
+  <div id="feedback" class="feedback" role="status" aria-live="polite" aria-atomic="true" hidden></div>
+  <dialog id="clear-dialog" aria-labelledby="clear-heading">
+    <div class="clear-mark" id="clear-mark"></div>
+    <h2 id="clear-heading">一人前の錬金術師</h2>
+    <p>黄金の霊薬を納品し、ギルドの認定を受けました。</p>
+    <dl id="record"></dl>
+    <button class="primary" id="continue">工房の運営を続ける</button>
+    <button class="subtle" id="clear-restart">最初からやり直す</button>
+  </dialog>
+  <dialog id="reset-dialog" aria-labelledby="reset-heading">
+    <h2 id="reset-heading">最初からやり直しますか？</h2>
+    <p>在庫、設備、依頼、クリア記録が初期状態に戻ります。</p>
+    <div class="dialog-actions">
+      <button id="cancel-reset" class="subtle" autofocus>戻る</button>
+      <button id="confirm-reset" class="danger">やり直す</button>
+    </div>
+  </dialog>
+</body>
+</html>
