@@ -39,18 +39,30 @@
   </header>
   <main class="shell" id="game-content">
     <noscript>プレイするには JavaScript を有効にしてください。</noscript>
-    <div id="start-note" class="notice"><span>採集 → 錬金 → 納品で工房を育てよう。ゲームは保存されません。</span><button data-action="dismiss-note" aria-label="案内を閉じる">×</button></div>
-    <section id="gather-view" aria-labelledby="gather-heading"></section>
-    <section id="craft-view" aria-labelledby="craft-heading" hidden></section>
-    <section id="orders-view" aria-labelledby="orders-heading" hidden></section>
+    <div id="start-note" class="notice"><span>ゲームは保存されません。</span><button data-action="dismiss-note" aria-label="案内を閉じる">×</button></div>
+    <section id="gather-view" aria-label="収集"></section>
+    <section id="craft-view" aria-label="錬金" hidden></section>
   </main>
-  <nav class="bottom" aria-label="工房の操作">
-    <div class="shell nav-inner">
+  <div class="bottom" id="workshop-dock">
+    <section id="orders-view" aria-labelledby="orders-heading">
+      <div class="shell orders-header">
+        <h2 id="orders-heading"><span data-icon="orders"></span>依頼 <b id="ready-count" hidden></b></h2>
+        <button class="orders-toggle" id="order-details" data-action="order-details" aria-expanded="false" aria-controls="order-list">詳細</button>
+      </div>
+      <div class="orders-scroll">
+        <div class="shell order-list" id="order-list">
+          <div data-tier-row="0"></div>
+          <div data-tier-row="1"></div>
+          <div data-tier-row="2"></div>
+          <div id="final-order" hidden></div>
+        </div>
+      </div>
+    </section>
+    <nav class="shell nav-inner" aria-label="工房の操作">
       <button data-tab="gather" aria-current="page"><span class="nav-icon" data-icon="gather"></span><span>収集</span></button>
       <button data-tab="craft"><span class="nav-icon" data-icon="craft"></span><span>錬金</span></button>
-      <button data-tab="orders"><span class="nav-icon" data-icon="orders"></span><span>依頼</span><b id="ready-count" hidden></b></button>
-    </div>
-  </nav>
+    </nav>
+  </div>
   <div id="feedback" class="feedback" role="status" aria-live="polite" aria-atomic="true" hidden></div>
   <dialog id="clear-dialog" aria-labelledby="clear-heading">
     <div class="clear-mark" id="clear-mark"></div>

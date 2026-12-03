@@ -1,8 +1,8 @@
 export const areas = [
-  { id: 'meadow', name: '工房裏の草原', title: '駆け出しの錬金術師', landscape: '陽だまりに育つ、工房の最初の恵み。', materials: ['herb', 'spring_water', 'small_feather'], price: 0, cap: 10, slots: 1 },
-  { id: 'forest', name: '深緑の森', title: '見習い錬金術師', landscape: '木漏れ日の奥に、淡い魔力が息づく。', materials: ['oak_leaf', 'glowcap', 'sweet_sap'], price: 6500, cap: 15, slots: 2 },
-  { id: 'mine', name: '忘れられた鉱洞', title: '初級錬金術師', landscape: '岩肌に眠る、変成と増幅の鉱石。', materials: ['hard_stone', 'blue_crystal', 'cinnabar'], price: 300000, cap: 20, slots: 3 },
-  { id: 'hill', name: '星降りの丘', title: '熟練の錬金術師', landscape: '夜空の光が静かに降り積もる丘。', materials: ['moon_drop', 'star_sand'], price: 12000000, cap: 25, slots: 3 },
+  { id: 'meadow', name: '工房裏の草原', title: '駆け出しの錬金術師', materials: ['herb', 'spring_water', 'small_feather'], gatherGrowth: 2, manualCraftLimit: 4, price: 0, cap: 10, slots: 1 },
+  { id: 'forest', name: '深緑の森', title: '見習い錬金術師', materials: ['oak_leaf', 'glowcap', 'sweet_sap'], gatherGrowth: 1.65, manualCraftLimit: 32, price: 6500, cap: 15, slots: 2 },
+  { id: 'mine', name: '忘れられた鉱洞', title: '初級錬金術師', materials: ['hard_stone', 'blue_crystal', 'cinnabar'], gatherGrowth: 1.48, manualCraftLimit: 256, price: 300000, cap: 20, slots: 3 },
+  { id: 'hill', name: '星降りの丘', title: '熟練の錬金術師', materials: ['moon_drop', 'star_sand'], gatherGrowth: 1.2, manualCraftLimit: 1024, price: 12000000, cap: 25, slots: 3 },
 ];
 
 export const materials = {
@@ -41,9 +41,8 @@ export const goal = {
 
 export const balance = {
   equipment: {
-    gather: { initial: 1, growth: 2, price: 100, inflation: 1.93, firstLevel: 1 },
+    gather: { price: 140, inflation: 2.02, firstLevel: 1 },
     collect: { initial: 1, growth: 2, price: 145, inflation: 1.86, firstLevel: 0 },
-    craft: { initial: 1, growth: 2, price: 120, inflation: 1.91, firstLevel: 1 },
     slot: { initial: 0.5, growth: 2, price: 850, inflation: 1.9, firstLevel: 1 },
   },
   slotPrices: [1200, 18000, 300000],

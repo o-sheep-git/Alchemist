@@ -25,7 +25,7 @@ const orderValues = Object.fromEntries(Object.entries(recipeMaterials).map(([id,
 export function createGame({ now = 0, random = Math.random } = {}) {
   const state = {
     money: 0, stage: 0, finalRecipe: false, stock: emptyInventory(Object.keys(items)),
-    levels: { gather: areas.map(() => 1), collect: emptyInventory(materialIds), craft: 1 },
+    levels: { gather: balance.equipment.gather.firstLevel, collect: emptyInventory(materialIds) },
     slots: [], orders: [], nextOrderId: 1, replaceAt: now, now, startedAt: null, clear: null,
     stats: { orders: 0, gold: 0, gathered: 0, crafted: 0, gatherTaps: 0, craftTaps: 0 },
   };
@@ -62,9 +62,11 @@ export function createGame({ now = 0, random = Math.random } = {}) {
     const item = selection[Math.floor(random() * selection.length)];
     const recipe = recipes[item];
     const variation = 1 + (2 * random() - 1) * config.quantitySpread;
-    const materialLevels = Object.keys(recipeMaterials[item]).map(id =>
-      Math.max(state.levels.gather[materialArea[id]], state.levels.collect[id]));
-    const bottleneck = Math.min(state.levels.craft + 2, ...materialLevels);
+    const materialLevels = Object.keys(recipeMaterials[item]).map(id => {
+      const rate = Math.max(gatherCapacity(materialArea[id]), capacity('collect', state.levels.collect[id]));
+      return 1 + Math.floor(Math.log2(rate));
+    });
+    const bottleneck = Math.min(...materialLevels);
     const growthIndex = Math.max(0, Math.min(config.lotGrowth.length - 1, bottleneck - config.lotGrowthStarts[state.stage]));
     const quantity = Math.max(1, Math.round(recipe.lot[state.stage] * config.lotGrowth[growthIndex] * config.sizes[tier] * variation));
     const reward = Math.ceil(orderValues[item] * quantity * config.payouts[state.stage]
@@ -78,47 +80,45 @@ export function createGame({ now = 0, random = Math.random } = {}) {
     return config.initial * config.growth ** (level - 1);
   }
 
+  function gatherCapacity(stage, level = state.levels.gather) {
+    return Math.floor(areas[stage].gatherGrowth ** (level - 1));
+  }
+
+  function manualCraftLimit() {
+    return areas[state.stage].manualCraftLimit;
+  }
+
   function levelOf(kind, target) {
     switch (kind) {
-      case 'gather': return Number.isInteger(target) && target >= 0 && target <= state.stage ? state.levels.gather[target] : undefined;
+      case 'gather': return Number.isInteger(target) && target >= 0 && target <= state.stage ? state.levels.gather : undefined;
       case 'collect': return Object.hasOwn(materialArea, target) && materialArea[target] <= state.stage ? state.levels.collect[target] : undefined;
-      case 'craft': return state.levels.craft;
       case 'slot': return Number.isInteger(target) && target >= 0 ? state.slots[target]?.level : undefined;
     }
   }
 
-  function upgradeQuote(kind, target, units = 1) {
+  function upgradeQuote(kind, target) {
     const level = levelOf(kind, target);
-    if (level === undefined || ![1, 10, 'max'].includes(units)) return null;
+    if (level === undefined) return null;
     const config = balance.equipment[kind];
-    const limit = areas[state.stage].cap;
-    let count = 0;
-    let cost = 0;
-    const capped = level >= limit;
-    const nextCost = capped ? 0 : Math.ceil(config.price * config.inflation ** (level - config.firstLevel));
-    while (level + count < limit && (units === 'max' || count < units)) {
-      const price = Math.ceil(config.price * config.inflation ** (level + count - config.firstLevel));
-      if (cost + price > state.money) break;
-      cost += price;
-      count++;
-    }
+    const capped = level >= areas[state.stage].cap;
+    const cost = capped ? 0 : Math.ceil(config.price * config.inflation ** (level - config.firstLevel));
+    const nextLevel = capped ? level : level + 1;
     return {
-      level, count, capped, cost: count ? cost : nextCost,
-      capacity: capacity(kind, level),
-      nextCapacity: capacity(kind, Math.min(level + Math.max(1, count), limit)),
+      level, cost, capped, affordable: !capped && state.money >= cost,
+      capacity: kind === 'gather' ? gatherCapacity(target, level) : capacity(kind, level),
+      nextCapacity: kind === 'gather' ? gatherCapacity(target, nextLevel) : capacity(kind, nextLevel),
     };
   }
 
-  function upgrade(kind, target, units) {
-    const quote = upgradeQuote(kind, target, units);
-    if (!quote?.count) return null;
+  function upgrade(kind, target) {
+    const quote = upgradeQuote(kind, target);
+    if (!quote?.affordable) return null;
     start();
     state.money -= quote.cost;
-    const level = quote.level + quote.count;
+    const level = quote.level + 1;
     switch (kind) {
-      case 'gather': state.levels.gather[target] = level; break;
+      case 'gather': state.levels.gather = level; break;
       case 'collect': state.levels.collect[target] = level; break;
-      case 'craft': state.levels.craft = level; break;
       case 'slot': state.slots[target].level = level; break;
     }
     return { ...quote, level };
@@ -132,7 +132,7 @@ export function createGame({ now = 0, random = Math.random } = {}) {
     const weights = balance.materialWeights;
     let draw = random() * choices.reduce((sum, id) => sum + weights[id], 0);
     const item = choices.find(id => (draw -= weights[id]) < 0) ?? choices.at(-1);
-    const quantity = creditStock(item, capacity('gather', level));
+    const quantity = creditStock(item, gatherCapacity(stage, level));
     record('gathered', quantity);
     record('gatherTaps');
     return { item, quantity };
@@ -157,7 +157,7 @@ export function createGame({ now = 0, random = Math.random } = {}) {
   }
 
   function craft(id) {
-    const quantity = produce(id, capacity('craft', state.levels.craft));
+    const quantity = produce(id, manualCraftLimit());
     if (quantity) {
       start();
       record('craftTaps');
@@ -266,7 +266,7 @@ export function createGame({ now = 0, random = Math.random } = {}) {
   }
 
   return {
-    state, start, advance, unlocked, capacity, upgradeQuote, upgrade, gather, craftable, craft,
+    state, start, advance, unlocked, gatherCapacity, manualCraftLimit, upgradeQuote, upgrade, gather, craftable, craft,
     deliver, replace, unlockArea, buyFinalRecipe, deliverFinal, buySlot, configureSlot,
     title: () => state.clear?.title ?? areas[state.stage].title,
     elapsed: () => state.startedAt === null ? 0 : state.now - state.startedAt,

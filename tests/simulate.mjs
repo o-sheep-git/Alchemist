@@ -14,7 +14,7 @@ export const policies = {
   beginner: { tap: 0.62, switch: 3.2, decision: 11.2, maxSpend: 0.18, auto: 0.78, tryAutomation: true },
   investment: { tap: 0.38, switch: 1.8, decision: 4, maxSpend: 0.6, auto: 0.65 },
   basicOrders: { tap: 0.34, switch: 1.5, decision: 3, maxSpend: 0.45, auto: 0.55, basic: true },
-  automation: { tap: 0.39, switch: 1.5, decision: 3, maxSpend: 0.55, auto: 1.35 },
+  automation: { tap: 0.39, switch: 1.5, decision: 3, maxSpend: 0.55, auto: 1.35, bufferCraft: true },
   fastest: { tap: 0.16, switch: 0.74, decision: 1.13, maxSpend: 0.55, auto: 0.77, replaceStale: true },
 };
 
@@ -33,8 +33,10 @@ export function simulate(seed, policy, trace) {
   }
   const { state } = game;
   const marks = {};
+  const gatherAtUnlock = {};
   let time = 0;
   let screen = 'gather';
+  let selectedRecipe = Object.keys(recipes)[0];
   let target = null;
   let nextInvestment = 0;
   let nextAutomation = 0;
@@ -46,6 +48,15 @@ export function simulate(seed, policy, trace) {
     }
     time += seconds * 1000;
     game.advance(time);
+  }
+
+  function craftRecipe(id) {
+    if (id !== selectedRecipe) {
+      spend(policy.tap, 'craft');
+      selectedRecipe = id;
+    }
+    spend(policy.tap, 'craft');
+    return game.craft(id);
   }
 
   function plan(item, quantity, planStock = { ...state.stock }, work = {}, raw = {}) {
@@ -68,7 +79,7 @@ export function simulate(seed, policy, trace) {
       const manualRate = speed('gather', stage) / areas[stage].materials.length / policy.tap;
       return sum + n / (manualRate + speed('collect', id));
     }, 0);
-    const craftTime = Object.values(work).reduce((sum, n) => sum + Math.ceil(n / speed('craft')), 0) * policy.tap;
+    const craftTime = Object.values(work).reduce((sum, n) => sum + Math.ceil(n / game.manualCraftLimit()), 0) * policy.tap;
     return gatherTime + craftTime;
   }
 
@@ -82,41 +93,44 @@ export function simulate(seed, policy, trace) {
     const candidates = [];
     function add(kind, id, benefit, tab) {
       const quote = game.upgradeQuote(kind, id);
-      if (quote?.count && quote.cost <= budget && benefit > 0) {
+      if (quote?.affordable && quote.cost <= budget && benefit > 0) {
         candidates.push({ kind, id, tab, score: benefit / (quote.cost + milestone * 0.002) });
       }
     }
+    let gatherGain = 0;
+    let gatherRegion = state.stage;
+    let largestGain = 0;
     for (const [id, count] of Object.entries(projected)) {
       const stage = materialArea[id];
-      const manual = speed('gather', stage) / areas[stage].materials.length / policy.tap;
+      const gather = game.upgradeQuote('gather', stage);
       const auto = speed('collect', id);
+      const divisor = areas[stage].materials.length * policy.tap;
+      const manual = gather.capacity / divisor;
+      const nextManual = gather.nextCapacity / divisor;
       const potential = Math.max(raw[id] ?? 0, count * 0.35);
-      const manualGain = potential * (1 / (manual + auto) - 1 / (manual * 2 + auto));
-      const gather = candidates.find(candidate => candidate.kind === 'gather' && candidate.id === stage);
-      if (gather) {
-        const quote = game.upgradeQuote('gather', stage);
-        gather.score += manualGain / (quote.cost + milestone * 0.002);
-      } else {
-        add('gather', stage, manualGain, 'gather');
+      const gain = potential * (1 / (manual + auto) - 1 / (nextManual + auto));
+      gatherGain += gain;
+      if (gain > largestGain) {
+        largestGain = gain;
+        gatherRegion = stage;
       }
-      const faster = auto ? auto * 2 : 1;
-      const experiment = policy.tryAutomation && !marks.firstAutoCollect && state.levels.gather[0] >= 3 ? 12 : 1;
-      add('collect', id, potential * (1 / (manual + auto) - 1 / (manual + faster)) * policy.auto * experiment, 'gather');
+      const faster = game.upgradeQuote('collect', id).nextCapacity;
+      const experiment = policy.tryAutomation && !marks.firstAutoCollect && state.levels.gather >= 3 ? 12 : 1;
+      if (policy.autoCollect !== false) {
+        add('collect', id, potential * (1 / (manual + auto) - 1 / (manual + faster)) * policy.auto * experiment, 'gather');
+      }
     }
-
-    const craftGain = Object.values(work).reduce((sum, n) => sum
-      + (Math.ceil(n / speed('craft')) - Math.ceil(n / (speed('craft') * 2))) * policy.tap, 0);
-    add('craft', undefined, craftGain, 'craft');
+    add('gather', gatherRegion, gatherGain, 'gather');
     for (const [index, slot] of state.slots.entries()) {
       const n = work[slot.item] ?? 0;
       const rate = speed('slot', index);
-      add('slot', index, Math.min(n, baseline * rate) * policy.tap / speed('craft') * policy.auto, 'craft');
+      add('slot', index, Math.min(n, baseline * rate) * policy.tap / game.manualCraftLimit() * policy.auto, 'craft');
     }
     candidates.sort((a, b) => b.score - a.score);
     const best = candidates[0];
     if (!best) return false;
     spend(policy.tap, best.tab);
-    game.upgrade(best.kind, best.id, 1);
+    game.upgrade(best.kind, best.id);
     marks.firstUpgrade ??= time;
     if (best.kind === 'collect') marks.firstAutoCollect ??= time;
     return true;
@@ -156,8 +170,9 @@ export function simulate(seed, policy, trace) {
       spend(policy.tap + policy.decision, 'gather');
       game.unlockArea(state.stage + 1);
       marks[next.id] = time;
+      gatherAtUnlock[next.id] = { level: state.levels.gather, capacity: game.gatherCapacity(state.stage) };
       if (policy.replaceStale && state.now >= state.replaceAt) {
-        spend(policy.tap, 'orders');
+        spend(policy.tap);
         game.replace(state.orders[2].id);
       }
       target = null;
@@ -169,12 +184,12 @@ export function simulate(seed, policy, trace) {
       marks.recipe = time;
     }
     if (state.finalRecipe && state.stock[goal.item]) {
-      spend(policy.tap, 'orders');
+      spend(policy.tap);
       game.deliverFinal();
       break;
     }
     if (!state.finalRecipe && !state.orders.some(o => o.id === target?.id)) {
-      spend(policy.decision, 'orders');
+      spend(policy.decision);
       const sorted = state.orders.map(order => ({
         order, value: order.reward * (policy.basic && recipes[order.item].stage === 0 ? 5 : 1)
           / (policy.decision + estimate(plan(order.item, order.quantity))),
@@ -184,7 +199,7 @@ export function simulate(seed, policy, trace) {
     const product = state.finalRecipe ? goal.item : target.item;
     const quantity = state.finalRecipe ? goal.quantity : target.quantity;
     if (!state.finalRecipe && state.stock[product] >= quantity) {
-      spend(policy.tap, 'orders');
+      spend(policy.tap);
       const order = game.deliver(target.id);
       if (!order) {
         // 自動錬金で依頼品が使われたら、次の判断で割り当てを更新する。
@@ -202,17 +217,16 @@ export function simulate(seed, policy, trace) {
     if (policy === policies.beginner && !marks.firstCraft && state.stage === 0) {
       const early = Object.keys(recipes).find(id => game.craftable(id));
       if (early) {
-        spend(policy.tap, 'craft');
-        game.craft(early);
-        marks.firstCraft = time;
+        if (craftRecipe(early)) marks.firstCraft = time;
         continue;
       }
     }
-    const canCraft = Object.entries(work).filter(([id]) => game.craftable(id))
-      .sort(([a], [b]) => Number(a !== product) - Number(b !== product));
+    const canCraft = Object.entries(work).filter(([id, count]) => {
+      const batch = policy.bufferCraft ? Math.ceil(Math.min(count, game.manualCraftLimit()) * 0.12) : 1;
+      return game.craftable(id) >= batch;
+    }).sort(([a], [b]) => Number(a !== product) - Number(b !== product));
     if (canCraft.length) {
-      spend(policy.tap, 'craft');
-      if (game.craft(canCraft[0][0])) marks.firstCraft ??= time;
+      if (craftRecipe(canCraft[0][0])) marks.firstCraft ??= time;
       continue;
     }
     const needed = Object.entries(raw).sort(([a, countA], [b, countB]) =>
@@ -222,7 +236,7 @@ export function simulate(seed, policy, trace) {
     if (needed.length) game.gather(materialArea[needed[0][0]]);
   }
   for (const name of Object.keys(marks)) marks[name] -= state.startedAt ?? 0;
-  return { seed, minutes: state.clear ? state.clear.elapsed / 60000 : null, marks, stats: state.stats, stage: state.stage };
+  return { seed, minutes: state.clear ? state.clear.elapsed / 60000 : null, marks, gatherAtUnlock, stats: state.stats };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -241,6 +255,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(`${name}: ${times.length}/${seeds.length}件クリア、${band}`);
     if (times.length < seeds.length) console.log('  未クリア:', results.filter(r => r.minutes === null).map(r => r.seed));
     const example = results.find(r => r.seed === 42) ?? results[0];
-    console.log('  代表例（秒）', Object.fromEntries(Object.entries(example.marks).map(([key, value]) => [key, Math.round(value / 1000)])), example.stats);
+    console.log('  代表例（秒）', Object.fromEntries(Object.entries(example.marks).map(([key, value]) => [key, Math.round(value / 1000)])), example.gatherAtUnlock, example.stats);
   }
 }

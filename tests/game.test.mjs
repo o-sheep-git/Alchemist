@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { areas, balance, goal, materials, recipes } from '../js/data.mjs';
 import { createGame, expandRecipe } from '../js/game.mjs';
-import { compact, duration } from '../js/ui.mjs';
+import { compact, duration, visibleRecipes } from '../js/ui.mjs';
 
 function funded(stage = 0) {
   const game = createGame({ random: () => 0 });
@@ -19,7 +19,7 @@ test('採集は解放済みの採集地で、1回に同じ量の素材を1種類
   assert.equal(game.state.startedAt, null);
   assert.deepEqual(game.gather(0), { item: 'herb', quantity: 1 });
   assert.equal(Object.values(game.state.stock).filter(Boolean).length, 1);
-  game.state.money = 100;
+  game.state.money = 140;
   game.upgrade('gather', 0);
   assert.deepEqual(game.gather(0), { item: 'herb', quantity: 2 });
   assert.equal(game.state.stock.herb, 3);
@@ -62,18 +62,20 @@ test('手動錬金は全材料を確認し、作成可能な数だけ一括で�
   assert.equal(stock.herb, 43);
   assert.equal(stock.spring_water, 1);
   stock.spring_water = 11;
-  game.upgrade('craft', undefined, 'max');
+  assert.equal(game.upgrade('craft'), null);
   assert.equal(game.craftable('healing_potion'), 5);
-  assert.equal(game.craft('healing_potion'), 5);
-  assert.equal(stock.herb, 18);
+  assert.equal(game.craft('healing_potion'), 4);
+  assert.equal(stock.herb, 23);
+  assert.equal(stock.spring_water, 3);
+  assert.equal(stock.healing_potion, 4);
+  assert.equal(game.craft('healing_potion'), 1);
   assert.equal(stock.spring_water, 1);
-  assert.equal(stock.healing_potion, 5);
   stock.blue_crystal = 5000;
   stock.magic_extract = 2000;
   assert.equal(game.craft('mana_crystal'), 0);
   assert.equal(game.craft('missing'), 0);
   assert.equal(stock.blue_crystal, 5000);
-  assert.equal(stats.craftTaps, 1);
+  assert.equal(stats.craftTaps, 2);
   assert.equal(stats.crafted, 5);
 });
 
@@ -99,7 +101,7 @@ test('自動錬金枠の解放上限、割り当て、強化、停止と再開',
   const game = funded();
   assert.equal(game.buySlot(), true);
   assert.equal(game.buySlot(), false);
-  game.upgrade('slot', 0, 1);
+  game.upgrade('slot', 0);
   const slot = game.state.slots[0];
   assert.equal(slot.level, 2);
   assert.equal(game.configureSlot(0, 'mana_crystal', true), false);
@@ -185,8 +187,8 @@ test('依頼の入れ替えは全体クールダウンで、終盤も下位錬�
   assert.equal(game.replace(initial[1].id), false);
   assert.equal(state.orders[1], initial[1]);
   assert.equal(game.buyFinalRecipe(), true);
-  game.upgrade('gather', 0, 'max');
-  game.upgrade('craft', undefined, 'max');
+  while (game.upgrade('gather', 0)) {}
+
   game.advance(balance.order.cooldown - 1);
   assert.equal(game.replace(initial[1].id), false);
   game.advance(balance.order.cooldown);
@@ -200,26 +202,53 @@ test('依頼の入れ替えは全体クールダウンで、終盤も下位錬�
   }
 });
 
-test('設備のまとめ買いは資金と上限で制限され、見積額と請求額が一致する', () => {
+test('強化は毎回1レベルで、見積額と請求額が一致し、段階ごとの上限を守る', () => {
   const game = createGame();
-  assert.equal(game.upgrade('gather', 0, 1), null);
+  assert.equal(game.upgrade('gather', 0), null);
   assert.equal(game.buySlot(), false);
-  assert.equal(game.upgradeQuote('craft', undefined, 3), null);
-  game.state.money = 293;
-  assert.deepEqual(game.upgradeQuote('gather', 0, 10),
-    { level: 1, count: 2, capped: false, cost: 293, capacity: 1, nextCapacity: 4 });
-  assert.equal(game.upgrade('gather', 0, 10).level, 3);
-  assert.equal(game.state.money, 0);
+  assert.equal(game.upgradeQuote('craft'), null);
   game.state.money = 1e12;
-  const quote = game.upgradeQuote('gather', 0, 'max');
-  const actual = game.upgrade('gather', 0, 'max');
-  assert.equal(actual.cost, quote.cost);
-  assert.equal(game.state.money, 1e12 - quote.cost);
-  assert.equal(actual.level, areas[0].cap);
-  assert.equal(game.upgrade('gather', 0, 'max'), null);
-  game.unlockArea(1);
-  assert.equal(game.upgrade('gather', 0, 'max').level, areas[1].cap);
+  assert.deepEqual(game.upgradeQuote('gather', 0),
+    { level: 1, capped: false, affordable: true, cost: 140, capacity: 1, nextCapacity: 2 });
+  const upgraded = game.upgrade('gather', 0);
+  assert.equal(upgraded.level, 2);
+  assert.equal(game.state.money, 1e12 - 140);
+  assert.equal(game.upgradeQuote('gather', 0).cost, 283);
+  while (game.upgrade('gather', 0)) {}
+  assert.equal(game.state.levels.gather, 10);
+  assert.equal(game.upgradeQuote('gather', 0).capped, true);
+  assert.equal(game.unlockArea(1), true);
+  assert.equal(game.upgrade('gather', 1).level, 11);
   assert.equal(game.upgradeQuote('slot', 0), null);
+});
+
+test('手動収集Lvを共有し、採集地ごとの成長と素材別の自動収集が独立する', () => {
+  const game = funded(3);
+  assert.equal(game.gatherCapacity(3, 4), 1);
+  assert.equal(game.gatherCapacity(3, 5), 2);
+  game.upgrade('collect', 'oak_leaf');
+  assert.equal(game.state.levels.gather, 1);
+  for (let index = 0; index < 4; index++) game.upgrade('gather', index);
+  assert.equal(game.state.levels.gather, 5);
+  assert.deepEqual(areas.map((_, stage) => game.gather(stage).quantity), [16, 7, 4, 2]);
+  assert.equal(game.upgradeQuote('gather', 0).cost, game.upgradeQuote('gather', 3).cost);
+  assert.equal(game.state.levels.collect.oak_leaf, 1);
+  assert.equal(game.state.levels.collect.herb, 0);
+});
+
+test('レシピ一覧は解放済みと次の採集地を表示し、黄金の霊薬は丘の解放後に表示する', () => {
+  const game = funded();
+  assert.equal(visibleRecipes(game).length, 6);
+  assert.equal(game.unlocked('glow_lantern'), false);
+  assert.ok(visibleRecipes(game).includes('glow_lantern'));
+  assert.ok(!visibleRecipes(game).includes('mana_crystal'));
+  assert.ok(!visibleRecipes(game).includes(goal.item));
+  for (const [stage, count] of [[1, 9], [2, 11], [3, 12]]) {
+    game.unlockArea(stage);
+    assert.equal(visibleRecipes(game).length, count);
+  }
+  assert.ok(visibleRecipes(game).includes(goal.item));
+  assert.equal(game.unlocked(goal.item), false);
 });
 
 test('採集地は順番と資金が必要で、最終レシピは丘を解放して購入する', () => {
@@ -234,6 +263,7 @@ test('採集地は順番と資金が必要で、最終レシピは丘を解放�
     assert.equal(game.title(), areas[i].title);
     assert.equal(game.unlockArea(i), false);
     assert.ok(areas[i].materials.includes(game.gather(i).item));
+    assert.equal(game.manualCraftLimit(), [4, 32, 256, 1024][i]);
   }
   const money = game.state.money;
   assert.equal(game.unlocked(goal.item), false);
@@ -248,8 +278,8 @@ test('最終納品でのみクリアし、記録は以降の操作で変わら�
   game.buyFinalRecipe();
   game.advance(10000);
   assert.equal(game.deliverFinal(), false);
-  game.state.stock.moon_staff = 20;
-  game.state.stock.star_necklace = 20;
+  game.state.stock.moon_staff = 10;
+  game.state.stock.star_necklace = 10;
   assert.equal(game.craft(goal.item), 1);
   assert.equal(game.state.clear, null);
   game.advance(75000);
@@ -263,6 +293,8 @@ test('最終納品でのみクリアし、記録は以降の操作で変わら�
   assert.equal(saved.craftTaps, 1);
   game.advance(80000);
   assert.ok(game.gather(0));
+  game.state.stock.moon_staff = 10;
+  game.state.stock.star_necklace = 10;
   assert.equal(game.craft(goal.item), 1);
   assert.equal(game.deliverFinal(), false);
   assert.deepEqual(game.state.clear, saved);
@@ -280,7 +312,7 @@ test('安全な整数の上限に達した場合も在庫と所持金は破損�
   const game = funded();
   const limit = Number.MAX_SAFE_INTEGER;
   game.state.stock.herb = limit - 1;
-  game.upgrade('gather', 0, 10);
+  game.upgrade('gather', 0);
   assert.equal(game.gather(0).quantity, 1);
   assert.equal(game.gather(0).quantity, 0);
   game.state.stock.healing_potion = limit;

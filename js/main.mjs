@@ -1,13 +1,13 @@
 import { areas, balance, goal, items, recipes } from './data.mjs';
 import { createGame } from './game.mjs';
-import { compact, createUI, ingredientLocation } from './ui.mjs';
+import { compact, createUI, ingredientLocation, visibleRecipes } from './ui.mjs';
 
 const ui = createUI();
 const byId = id => document.getElementById(id);
 let game = createGame({ now: Date.now() });
 let tab = 'gather';
 let area = 0;
-let units = 1;
+let recipe = Object.keys(recipes)[0];
 let hold = null;
 let suppressClick = null;
 const craftFlashes = new WeakMap();
@@ -24,7 +24,7 @@ function flashCraft(button) {
 }
 
 function render() {
-  ui.render(game, tab, area, units);
+  ui.render(game, tab, area, recipe);
 }
 
 function stopHold() {
@@ -34,22 +34,21 @@ function stopHold() {
   hold = null;
 }
 
-function navigate(destination, selected, anchor) {
+function navigate(destination, selected, selectedRecipe) {
   stopHold();
   const changed = destination !== tab || (selected !== undefined && selected !== area);
   tab = destination;
   if (selected !== undefined) area = selected;
+  if (selectedRecipe !== undefined && visibleRecipes(game).includes(selectedRecipe)) recipe = selectedRecipe;
   render();
-  if (anchor) {
-    const target = byId(anchor);
-    if (target) {
-      target.tabIndex = -1;
-      target.focus({ preventScroll: true });
-      target.scrollIntoView({ block: 'start' });
-    }
-    return;
-  }
   if (changed) window.scrollTo(0, 0);
+  if (selectedRecipe) {
+    const detail = byId('recipe-detail');
+    detail.focus({ preventScroll: true });
+    detail.scrollIntoView({ block: 'nearest' });
+  } else if (selected !== undefined) {
+    document.querySelector('#gather-view [aria-pressed="true"]').focus({ preventScroll: true });
+  }
 }
 
 function requestReset() {
@@ -65,9 +64,16 @@ function act(button) {
     case 'dismiss-note':
       byId('start-note').hidden = true;
       break;
-    case 'units':
-      units = value === 'max' ? value : Number(value);
+    case 'select-recipe':
+      stopHold();
+      recipe = value;
       break;
+    case 'view-area':
+      navigate('gather', Number(value));
+      return;
+    case 'order-details':
+      ui.setOrderDetails(button.getAttribute('aria-expanded') !== 'true');
+      return;
     case 'area':
       stopHold();
       area = Number(value);
@@ -87,12 +93,12 @@ function act(button) {
     }
     case 'ingredient': {
       const destination = ingredientLocation(value);
-      navigate(destination.tab, destination.area, destination.anchor);
-      break;
+      navigate(destination.tab, destination.area, destination.recipe);
+      return;
     }
     case 'upgrade': {
       const id = kind === 'gather' || kind === 'slot' ? Number(target) : target;
-      const result = game.upgrade(kind, id, units);
+      const result = game.upgrade(kind, id);
       if (result) ui.announce(`設備を強化 · Lv.${result.level}`, 'upgrade');
       break;
     }
@@ -202,8 +208,11 @@ byId('next-goal').addEventListener('click', () => {
   const { stage, clear, finalRecipe } = game.state;
   if (clear) ui.showRecord(clear);
   else if (areas[stage + 1]) navigate('gather', stage + 1);
-  else if (finalRecipe) navigate('orders');
-  else navigate('craft', undefined, 'recipe-' + goal.item);
+  else if (finalRecipe) {
+    const finalOrder = byId('final-order').querySelector('.order-link');
+    finalOrder.focus({ preventScroll: true });
+    finalOrder.scrollIntoView({ block: 'nearest' });
+  } else navigate('craft', undefined, goal.item);
 });
 byId('open-record').addEventListener('click', () => {
   byId('workshop-menu').hidePopover();
@@ -221,7 +230,7 @@ byId('confirm-reset').addEventListener('click', () => {
   byId('feedback').hidden = true;
   byId('start-note').hidden = false;
   game = createGame({ now: Date.now() });
-  units = 1;
+  recipe = Object.keys(recipes)[0];
   navigate('gather', 0);
   window.scrollTo(0, 0);
   byId('gather-view').querySelector('[data-action="gather"]').focus({ preventScroll: true });

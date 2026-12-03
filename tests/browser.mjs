@@ -97,7 +97,11 @@ try {
   assert.equal(await total(), cancelled, 'タッチの中断で採集が止まる');
   await evaluate(`(() => {
     const gather = document.querySelector('[data-action=gather]');
-    for (let i = 0; i < 120; i++) gather.click();
+    for (let i = 0; i < 300; i++) {
+      if (Number(document.querySelector('[data-stock=herb]').textContent) >= 40
+        && Number(document.querySelector('[data-stock=spring_water]').textContent) >= 16) break;
+      gather.click();
+    }
     document.querySelector('[data-tab=craft]').click();
     document.querySelector('[data-action=craft][data-value=healing_potion]').scrollIntoView({ block: 'center' });
   })()`);
@@ -105,35 +109,90 @@ try {
     const rect = document.querySelector('[data-action=craft][data-value=healing_potion]').getBoundingClientRect();
     return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
   })()`);
-  const potions = () => evaluate('Number(document.querySelector("#recipe-healing_potion [data-stock=healing_potion]").textContent)');
+  const potions = () => evaluate('Number(document.querySelector("[data-action=select-recipe][data-value=healing_potion] [data-stock]").textContent)');
   await touch('touchStart', potionButton);
   await wait(520);
   const crafted = await potions();
-  assert.ok(crafted >= 2, '長押しで複数回錬金する');
+  assert.equal(crafted, 8, '長押しで複数回錬金する');
   await touch('touchEnd');
   await wait(325);
   assert.equal(await potions(), crafted, '指を離すと錬金が止まる');
   console.log('Chrome のタッチ入力で採集と錬金の長押し・解放、採集の単発・中断を確認');
 
-  for (const width of [320, 360, 390, 430, 1280]) {
-    await viewport(width, width < 500 ? 800 : 950, width < 500);
-    for (const tab of ['craft', 'orders', 'gather']) {
+  await screenshot('mobile-craft');
+  for (const [width, height] of [[320, 568], [360, 780], [390, 844], [430, 900], [1280, 950]]) {
+    await viewport(width, height, width < 500);
+    for (const tab of ['craft', 'gather']) {
       const bounds = await evaluate(`(() => {
         document.querySelector('[data-tab="${tab}"]').click();
         return [document.documentElement.clientWidth, document.documentElement.scrollWidth];
       })()`);
       assert.equal(bounds[1], bounds[0], width + 'px ' + tab + ' に横スクロールがない');
+      const dock = await evaluate(`(() => {
+        const rows = Array.from(document.querySelectorAll('.order-line'));
+        const panel = document.querySelector('.orders-scroll').getBoundingClientRect();
+        return [rows.length, rows.every(row => row.getBoundingClientRect().bottom <= panel.bottom + 1)];
+      })()`);
+      assert.deepEqual(dock, [3, true], '両画面で依頼3件が固定パネル内に収まる');
       if (width === 1280) await screenshot('desktop-' + tab);
     }
   }
-  console.log('320・360・390・430・1280px の全3画面で横スクロールなし');
+  console.log('320・360・390・430・1280px の両画面で横スクロールなし、固定パネルで通常依頼3件を表示');
+  const moneyAfterDelivery = await evaluate(`(() => {
+    document.querySelector('[data-tab=gather]').click();
+    const deliver = document.querySelector('.order.ready [data-action=deliver]');
+    const id = deliver.dataset.value;
+    deliver.click();
+    return {
+      money: Number(document.querySelector('#money').textContent),
+      tab: document.querySelector('[aria-current=page]').dataset.tab,
+      replaced: !document.querySelector('[data-order="' + id + '"]')
+    };
+  })()`);
+  assert.ok(moneyAfterDelivery.money > 0);
+  assert.equal(moneyAfterDelivery.tab, 'gather');
+  assert.equal(moneyAfterDelivery.replaced, true);
+
+  await viewport(320, 568);
+  await evaluate(`document.querySelector('#order-details').click();`);
+  assert.equal(await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+    const button = Array.from(document.querySelectorAll('#gather-view .upgrade-button')).at(-1);
+    button.scrollIntoView({ block: 'end' });
+    const rect = button.getBoundingClientRect();
+    resolve(rect.top >= document.querySelector('.masthead').getBoundingClientRect().bottom
+      && rect.bottom <= document.querySelector('#workshop-dock').getBoundingClientRect().top);
+  })))`), true, '詳細を開いた状態でも画面末尾の設備ボタンまでスクロールできる');
+  await evaluate(`document.querySelector('#order-details').click();`);
+
+  await viewport(360, 780);
   assert.equal(await evaluate(`(() => {
-    document.querySelector('[data-tab=orders]').click();
     const link = document.querySelector('.order-link');
     const id = link.dataset.value;
     link.click();
-    return document.activeElement?.id === 'recipe-' + id;
-  })()`), true, '依頼品からレシピへ移動できる');
+    return document.activeElement?.id === 'recipe-detail'
+      && document.querySelector('[data-recipe]')?.dataset.recipe === id;
+  })()`), true, '依頼品から1件のレシピ詳細へ移動できる');
+  const selectedLocked = await evaluate(`(() => {
+    const choice = document.querySelector('.recipe-choice.locked');
+    choice.scrollIntoView({ block: 'nearest' });
+    const before = scrollY;
+    choice.click();
+    const shift = Math.abs(scrollY - before);
+    document.querySelector('#order-details').click();
+    return {
+      visible: document.querySelectorAll('.recipe-choice').length,
+      locked: document.querySelectorAll('.recipe-choice.locked').length,
+      singleDetail: document.querySelectorAll('#recipe-detail article').length === 1,
+      selected: choice.getAttribute('aria-pressed') === 'true',
+      areaLink: Boolean(document.querySelector('[data-action=view-area]')),
+      canReplace: document.querySelector('[data-action=replace]').getBoundingClientRect().height > 0,
+      shift,
+    };
+  })()`);
+  const { shift, ...selection } = selectedLocked;
+  assert.deepEqual(selection, { visible: 6, locked: 3, singleDetail: true, selected: true, areaLink: true, canReplace: true });
+  assert.ok(shift < 44, 'レシピ再選択時のスクロール移動量: ' + shift + 'px');
+  await evaluate(`document.querySelector('#order-details').click();`);
 
   const trace = [];
   const result = simulate(42, policies.fastest, trace);
@@ -178,6 +237,11 @@ try {
       if (document.querySelector(selector)?.getAttribute('aria-pressed') !== 'true') button(selector);
     };
     const click = (name, value) => button('[data-action="' + name + '"]' + (value === undefined ? '' : '[data-value="' + value + '"]'));
+    function recipe(id) {
+      navigate('craft');
+      const choice = '[data-action=select-recipe][data-value="' + id + '"]';
+      if (document.querySelector(choice)?.getAttribute('aria-pressed') !== 'true') button(choice);
+    }
     function automation() {
       navigate('craft');
       document.querySelector('details.automation').open = true;
@@ -186,26 +250,35 @@ try {
       switch (name) {
         case 'advance': clock(a); break;
         case 'gather': area(a); click('gather', a); break;
-        case 'craft': navigate('craft'); click('craft', a); break;
+        case 'craft': recipe(a); click('craft', a); break;
         case 'upgrade': {
           if (a === 'slot') automation();
-          if (a === 'craft') navigate('craft');
           if (a === 'gather') area(b);
           if (a === 'collect') {
             const materialAreas = ${JSON.stringify(materialArea)};
             area(materialAreas[b]);
           }
-          click('units', c ?? 1);
-          button('#' + (a === 'slot' || a === 'craft' ? 'craft' : 'gather') + '-view [data-action=upgrade][data-kind="' + a + '"][data-target="' + (b ?? '') + '"]');
+          button('#' + (a === 'slot' ? 'craft' : 'gather') + '-view [data-action=upgrade][data-kind="' + a + '"][data-target="' + (b ?? '') + '"]');
           break;
         }
-        case 'deliver': navigate('orders'); click('deliver', a); break;
-        case 'replace': navigate('orders'); click('replace', a); break;
-        case 'unlockArea': area(a); click('unlock', a); break;
-        case 'buyFinalRecipe': navigate('craft'); click('buy-recipe'); break;
+        case 'deliver': click('deliver', a); break;
+        case 'replace':
+          if (document.querySelector('#order-details').getAttribute('aria-expanded') !== 'true') click('order-details');
+          click('replace', a);
+          click('order-details');
+          break;
+        case 'unlockArea':
+          area(a); click('unlock', a);
+          if (a === 3) {
+            if (document.querySelector('#final-order').hidden) throw new Error('最終依頼が表示されていません');
+            click('ingredient', 'golden_elixir');
+            if (!document.querySelector('#recipe-detail .locked-recipe')) throw new Error('未購入のレシピが表示されていません');
+          }
+          break;
+        case 'buyFinalRecipe': recipe('golden_elixir'); click('buy-recipe'); break;
         case 'deliverFinal':
           if (document.querySelector('#clear-dialog').open) throw new Error('作成だけでクリアした');
-          navigate('orders'); click('deliver-final'); break;
+          click('deliver-final'); break;
         case 'buySlot': automation(); click('buy-slot'); break;
         case 'configureSlot': {
           automation();
