@@ -1,5 +1,5 @@
 import { pathToFileURL } from 'node:url';
-import { areas, goal, recipes, materials, materialArea } from '../js/data.mjs';
+import { areas, balance, goal, recipes, materials, materialArea } from '../js/data.mjs';
 import { createGame, expandRecipe } from '../js/game.mjs';
 
 export function seededRandom(seed) {
@@ -171,9 +171,9 @@ export function simulate(seed, policy, trace) {
       game.unlockArea(state.stage + 1);
       marks[next.id] = time;
       gatherAtUnlock[next.id] = { level: state.levels.gather, capacity: game.gatherCapacity(state.stage) };
-      if (policy.replaceStale && state.now >= state.replaceAt) {
+      if (policy.replaceStale && state.now >= state.replaceAt && state.stock[state.order.item] < state.order.quantity) {
         spend(policy.tap);
-        game.replace(state.orders[2].id);
+        game.replace(state.order.id);
       }
       target = null;
       continue;
@@ -188,13 +188,15 @@ export function simulate(seed, policy, trace) {
       game.deliverFinal();
       break;
     }
-    if (!state.finalRecipe && !state.orders.some(o => o.id === target?.id)) {
-      spend(policy.decision);
-      const sorted = state.orders.map(order => ({
-        order, value: order.reward * (policy.basic && recipes[order.item].stage === 0 ? 5 : 1)
-          / (policy.decision + estimate(plan(order.item, order.quantity))),
-      })).sort((a, b) => b.value - a.value);
-      target = sorted[0].order;
+    if (!state.finalRecipe && state.order.id !== target?.id) {
+      if (state.stock[state.order.item] < state.order.quantity) spend(policy.decision);
+      const { order } = state;
+      if (policy.basic && recipes[order.item].stage && state.now >= state.replaceAt
+        && estimate(plan(order.item, order.quantity)) > balance.order.cooldown / 1000) {
+        spend(policy.tap);
+        game.replace(order.id);
+      }
+      target = state.order;
     }
     const product = state.finalRecipe ? goal.item : target.item;
     const quantity = state.finalRecipe ? goal.quantity : target.quantity;
@@ -222,7 +224,9 @@ export function simulate(seed, policy, trace) {
       }
     }
     const canCraft = Object.entries(work).filter(([id, count]) => {
-      const batch = policy.bufferCraft ? Math.ceil(Math.min(count, game.manualCraftLimit()) * 0.12) : 1;
+      // 最終工程では、材料が流入するたびに数個ずつ作るのでなく、まとまるまで待つ。
+      const fill = policy.bufferCraft ? 0.12 : state.finalRecipe ? 0.06 : 0;
+      const batch = Math.max(1, Math.ceil(Math.min(count, game.manualCraftLimit()) * fill));
       return game.craftable(id) >= batch;
     }).sort(([a], [b]) => Number(a !== product) - Number(b !== product));
     if (canCraft.length) {
@@ -236,7 +240,8 @@ export function simulate(seed, policy, trace) {
     if (needed.length) game.gather(materialArea[needed[0][0]]);
   }
   for (const name of Object.keys(marks)) marks[name] -= state.startedAt ?? 0;
-  return { seed, minutes: state.clear ? state.clear.elapsed / 60000 : null, marks, gatherAtUnlock, stats: state.stats };
+  const rawStock = Object.keys(materials).reduce((sum, id) => sum + state.stock[id], 0);
+  return { seed, minutes: state.clear ? state.clear.elapsed / 60000 : null, marks, gatherAtUnlock, stats: state.stats, rawStock };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -255,6 +260,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(`${name}: ${times.length}/${seeds.length}件クリア、${band}`);
     if (times.length < seeds.length) console.log('  未クリア:', results.filter(r => r.minutes === null).map(r => r.seed));
     const example = results.find(r => r.seed === 42) ?? results[0];
-    console.log('  代表例（秒）', Object.fromEntries(Object.entries(example.marks).map(([key, value]) => [key, Math.round(value / 1000)])), example.gatherAtUnlock, example.stats);
+    console.log('  代表例（秒）', Object.fromEntries(Object.entries(example.marks).map(([key, value]) => [key, Math.round(value / 1000)])), example.gatherAtUnlock, example.stats, '素材残量', example.rawStock);
   }
 }

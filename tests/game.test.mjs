@@ -53,6 +53,27 @@ test('自動収集は実時間と端数を使い、長時間の遅延をまと�
   assert.equal(game.elapsed(), 5000 + balance.maxElapsed * 2);
 });
 
+test('自動収集は到達Lvごとの倍率を途中で丸めず、秒未満の生産を持ち越す', () => {
+  const batch = funded(3);
+  const frequent = funded(3);
+  for (const game of [batch, frequent]) {
+    assert.equal(game.upgradeQuote('collect', 'herb').nextCapacity, 1);
+    for (let level = 1; level <= 25; level++) assert.equal(game.upgrade('collect', 'herb').level, level);
+  }
+  const expected = 2 ** 4 * 1.8 ** 5 * 1.6 ** 5 * 1.4 ** 5 * 1.2 ** 5;
+  assert.ok(Math.abs(batch.upgradeQuote('collect', 'herb').capacity - expected) < 1e-10);
+  while (batch.upgrade('collect', 'moon_drop')) {}
+  assert.equal(batch.upgradeQuote('collect', 'herb').capacity, batch.upgradeQuote('collect', 'moon_drop').capacity);
+  batch.advance(3100);
+  for (let now = 100; now <= 3100; now += 100) frequent.advance(now);
+  assert.equal(batch.state.stock.herb, Math.floor(3.1 * expected));
+  assert.equal(batch.state.stock.herb, frequent.state.stock.herb);
+  batch.advance(3147);
+  frequent.advance(3147);
+  assert.equal(batch.state.stock.herb, Math.floor(3.147 * expected));
+  assert.equal(batch.state.stock.herb, frequent.state.stock.herb);
+});
+
 test('手動錬金は全材料を確認し、作成可能な数だけ一括で消費する', () => {
   const game = funded();
   const { stock, stats } = game.state;
@@ -158,48 +179,87 @@ test('同じレシピを生産するとき、枠番号順に在庫を使い二�
   assert.equal(game.state.slots[1].actual, 0.5);
 });
 
-test('通常依頼は3難易度を維持し、納品で在庫消費、報酬、即時更新を行う', () => {
+test('通常依頼1件を納品すると、在庫と所持金を更新し、次の依頼を即座に納品できる', () => {
   const game = createGame({ random: () => 0 });
   const { state } = game;
-  assert.deepEqual(state.orders.map(o => o.tier), [0, 1, 2]);
-  assert.equal(new Set(state.orders.map(o => o.item)).size, 3);
-  assert.equal(state.orders.every(o => game.unlocked(o.item)), true);
-  const order = state.orders[1];
+  const order = state.order;
+  assert.equal(game.unlocked(order.item), true);
+  assert.equal(Object.hasOwn(order, 'tier'), false);
   assert.equal(game.deliver(order.id), null);
-  state.stock[order.item] = order.quantity + 1;
+  state.stock[order.item] = 100;
   assert.equal(game.ready(), 1);
   assert.equal(game.deliver(order.id), order);
-  assert.equal(state.stock[order.item], 1);
+  assert.equal(state.stock[order.item], 100 - order.quantity);
   assert.equal(state.money, order.reward);
   assert.equal(state.stats.orders, 1);
-  assert.equal(state.stats.gold, order.reward);
   assert.equal(game.deliver(order.id), null);
-  assert.equal(state.orders.length, 3);
-  assert.equal(state.orders[1].tier, order.tier);
-  assert.notEqual(state.orders[1].id, order.id);
+  const next = state.order;
+  assert.notEqual(next.id, order.id);
+  assert.equal(game.deliver(next.id), next);
+  assert.equal(state.money, order.reward + next.reward);
+  assert.equal(state.stats.orders, 2);
+  assert.equal(state.now, 0);
 });
 
-test('依頼の入れ替えは全体クールダウンで、終盤も下位錬金品の大口依頼が出る', () => {
-  const game = funded(3);
+test('入れ替えは別の品に変更し、納品を挟んでも25秒の制限が維持される', () => {
+  const game = funded();
   const { state } = game;
-  const initial = [...state.orders];
-  assert.equal(game.replace(initial[0].id), true);
-  assert.equal(game.replace(initial[1].id), false);
-  assert.equal(state.orders[1], initial[1]);
-  assert.equal(game.buyFinalRecipe(), true);
-  while (game.upgrade('gather', 0)) {}
-
+  const initial = state.order;
+  assert.equal(game.replace(initial.id), true);
+  const replacement = state.order;
+  assert.notEqual(replacement.item, initial.item);
+  assert.equal(game.replace(replacement.id), false);
+  state.stock[replacement.item] = replacement.quantity;
+  assert.equal(game.deliver(replacement.id), replacement);
+  assert.notEqual(state.order.id, replacement.id);
   game.advance(balance.order.cooldown - 1);
-  assert.equal(game.replace(initial[1].id), false);
+  assert.equal(game.replace(state.order.id), false);
   game.advance(balance.order.cooldown);
-  assert.equal(game.replace(state.orders[0].id), true);
-  assert.equal(recipes[state.orders[0].item].stage, 0);
-  assert.ok(state.orders[0].quantity > 1000);
-  for (let i = 1; i < 20; i++) {
-    game.advance((i + 1) * balance.order.cooldown);
-    assert.equal(game.replace(state.orders[i % 3].id), true);
-    assert.ok(state.orders.every(o => o.item !== goal.item && game.unlocked(o.item)));
-  }
+  assert.equal(game.replace(state.order.id), true);
+  assert.equal(game.replace(initial.id), false);
+});
+
+test('進行段階と生産コストに応じて依頼を生成し、終盤も基礎品の大口注文が出る', () => {
+  let draw = 0;
+  const game = createGame({ random: () => draw });
+  const { state } = game;
+  state.money = Number.MAX_SAFE_INTEGER;
+  for (let stage = 1; stage <= 3; stage++) game.unlockArea(stage);
+  while (game.upgrade('gather', 0)) {}
+  const initial = state.order;
+  assert.equal(state.order, initial, '提示中の依頼は設備強化で変わらない');
+  draw = 0.99;
+  state.stock[initial.item] = initial.quantity;
+  game.deliver(initial.id);
+  assert.equal(state.order.item, 'star_necklace');
+  assert.equal(state.order.quantity, 1, '高コストの新レシピは少数から始まる');
+  draw = 0;
+  assert.equal(game.replace(state.order.id), true);
+  assert.equal(recipes[state.order.item].stage, 0);
+  assert.ok(state.order.quantity > 1000);
+  assert.equal(game.buyFinalRecipe(), true);
+  game.advance(balance.order.cooldown);
+  draw = 0.99;
+  assert.equal(game.replace(state.order.id), true);
+  assert.equal(state.order.item, 'star_necklace', '購入後も黄金の霊薬は通常枠の候補外');
+});
+
+test('同じ品・段階でも依頼量と報酬が変動する', () => {
+  let draws = [0.4, 0, 0];
+  const game = createGame({ random: () => draws.shift() });
+  game.state.money = 1000;
+  game.upgrade('collect', 'spring_water');
+  game.state.stock.purified_water = 100;
+  draws = [0.4, 0, 0];
+  game.deliver(game.state.order.id);
+  const first = game.state.order;
+  assert.equal(first.item, 'purified_water');
+  draws = [0.4, 0.99, 0.99];
+  game.deliver(first.id);
+  const next = game.state.order;
+  assert.equal(next.item, first.item);
+  assert.ok(next.quantity > first.quantity);
+  assert.ok(next.reward / next.quantity > first.reward / first.quantity);
 });
 
 test('強化は毎回1レベルで、見積額と請求額が一致し、段階ごとの上限を守る', () => {
@@ -304,7 +364,7 @@ test('最終納品でのみクリアし、記録は以降の操作で変わら�
   assert.equal(reset.state.clear, null);
   assert.equal(reset.state.startedAt, null);
   assert.equal(reset.state.slots.length, 0);
-  assert.equal(reset.state.orders.length, 3);
+  assert.equal(reset.state.order.id, 1);
   assert.equal(Object.values(reset.state.stock).some(Boolean), false);
 });
 
@@ -320,7 +380,7 @@ test('安全な整数の上限に達した場合も在庫と所持金は破損�
   assert.equal(game.craft('healing_potion'), 0);
   assert.equal(game.state.stock.herb, limit);
   assert.equal(game.state.stock.spring_water, 100);
-  const order = game.state.orders[0];
+  const order = game.state.order;
   game.state.stock[order.item] = limit;
   game.state.money = limit;
   assert.ok(game.deliver(order.id));

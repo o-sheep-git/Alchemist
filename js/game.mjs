@@ -22,15 +22,34 @@ const orderValues = Object.fromEntries(Object.entries(recipeMaterials).map(([id,
   id, Object.values(raw).reduce((sum, count) => sum + count, 0),
 ]));
 
+const collectConfig = balance.equipment.collect;
+const maxEquipmentLevel = Math.max(...areas.map(area => area.cap));
+// 各倍率を丸めずに累積し、実際に在庫へ加える時だけ整数化する。
+const collectGrowth = [0, 1];
+for (let level = 2; level <= maxEquipmentLevel; level++) {
+  const band = collectConfig.growth.find(entry => level <= entry.through) ?? collectConfig.growth.at(-1);
+  collectGrowth[level] = collectGrowth[level - 1] * band.multiplier;
+}
+
+const collectors = Object.fromEntries(materialIds.map(id => [id, {
+  initial: materials[id].autoCollect?.initial ?? collectConfig.initial,
+  price: materials[id].autoCollect?.price ?? collectConfig.price,
+  inflation: materials[id].autoCollect?.inflation ?? collectConfig.inflation,
+}]));
+
+function collectRate(id, level) {
+  return collectors[id].initial * collectGrowth[level];
+}
+
 export function createGame({ now = 0, random = Math.random } = {}) {
   const state = {
     money: 0, stage: 0, finalRecipe: false, stock: emptyInventory(Object.keys(items)),
     levels: { gather: balance.equipment.gather.firstLevel, collect: emptyInventory(materialIds) },
-    slots: [], orders: [], nextOrderId: 1, replaceAt: now, now, startedAt: null, clear: null,
+    slots: [], order: null, nextOrderId: 1, replaceAt: now, now, startedAt: null, clear: null,
     stats: { orders: 0, gold: 0, gathered: 0, crafted: 0, gatherTaps: 0, craftTaps: 0 },
   };
   const fractions = emptyInventory(materialIds);
-  for (const tier of balance.order.sizes.keys()) state.orders.push(newOrder(tier));
+  state.order = newOrder();
 
   function start() {
     state.startedAt ??= state.now;
@@ -51,32 +70,42 @@ export function createGame({ now = 0, random = Math.random } = {}) {
       && (id !== goal.item || state.finalRecipe);
   }
 
-  function newOrder(tier, previous) {
+  function newOrder(excludedItem) {
     const config = balance.order;
-    const eligible = Object.keys(recipes).filter(id => id !== goal.item && unlocked(id));
-    const unlisted = eligible.filter(id => id !== previous?.item && !state.orders.some(o => o.item === id));
-    const pool = unlisted.length ? unlisted : eligible.filter(id => id !== previous?.item);
-    const preferredStage = tier === 0 ? 0 : state.stage;
-    const preferred = pool.filter(id => recipes[id].stage === preferredStage);
-    const selection = preferred.length && random() < config.preferredChance[tier] ? preferred : pool;
-    const item = selection[Math.floor(random() * selection.length)];
+    const stage = state.stage;
+    const eligible = Object.keys(recipes).filter(id => id !== goal.item && id !== excludedItem && unlocked(id));
+    const basic = eligible.filter(id => recipes[id].stage === 0);
+    const advanced = eligible.filter(id => recipes[id].stage > 0);
+    const pool = advanced.length && random() >= config.basicChance[stage] ? advanced : basic;
+    const item = pool[Math.floor(random() * pool.length)];
     const recipe = recipes[item];
-    const variation = 1 + (2 * random() - 1) * config.quantitySpread;
-    const materialLevels = Object.keys(recipeMaterials[item]).map(id => {
-      const rate = Math.max(gatherCapacity(materialArea[id]), capacity('collect', state.levels.collect[id]));
-      return 1 + Math.floor(Math.log2(rate));
+    const rates = Object.entries(recipeMaterials[item]).map(([id, needed]) => {
+      const region = materialArea[id];
+      const manual = gatherCapacity(region);
+      const auto = collectRate(id, state.levels.collect[id]);
+      return { scale: 1 + Math.floor(Math.log2(Math.max(manual, auto))),
+        perSecond: (manual / areas[region].materials.length + auto) / needed };
     });
-    const bottleneck = Math.min(...materialLevels);
-    const growthIndex = Math.max(0, Math.min(config.lotGrowth.length - 1, bottleneck - config.lotGrowthStarts[state.stage]));
-    const quantity = Math.max(1, Math.round(recipe.lot[state.stage] * config.lotGrowth[growthIndex] * config.sizes[tier] * variation));
-    const reward = Math.ceil(orderValues[item] * quantity * config.payouts[state.stage]
-      * config.recipeBonus[recipe.stage] * config.bonuses[tier]);
-    return { id: state.nextOrderId++, tier, item, quantity, reward };
+    const bottleneck = Math.min(...rates.map(rate => rate.scale));
+    const growthIndex = Math.max(0, Math.min(config.lotGrowth.length - 1, bottleneck - config.lotGrowthStarts[stage]));
+    const variation = 1 + (2 * random() - 1) * config.quantitySpread;
+    const requested = Math.round(recipe.lot[stage] * config.lotGrowth[growthIndex] * variation);
+    const cap = Math.floor(Math.min(...rates.map(rate => rate.perSecond)) * config.targetSeconds[stage]);
+    const quantity = Math.max(1, Math.min(requested, cap));
+    const premium = 1 + (2 * random() - 1) * config.rewardSpread;
+    const reward = Math.ceil(orderValues[item] * quantity * config.payouts[stage]
+      * config.recipeBonus[recipe.stage] * premium);
+    return { id: state.nextOrderId++, item, quantity, reward };
   }
 
-  function capacity(kind, level) {
-    const config = balance.equipment[kind];
-    if (!level) return 0;
+  function equipmentCapacity(kind, target, level) {
+    if (kind === 'gather') return gatherCapacity(target, level);
+    if (kind === 'collect') return collectRate(target, level);
+    return slotRate(level);
+  }
+
+  function slotRate(level) {
+    const config = balance.equipment.slot;
     return config.initial * config.growth ** (level - 1);
   }
 
@@ -99,14 +128,14 @@ export function createGame({ now = 0, random = Math.random } = {}) {
   function upgradeQuote(kind, target) {
     const level = levelOf(kind, target);
     if (level === undefined) return null;
-    const config = balance.equipment[kind];
+    const config = kind === 'collect' ? collectors[target] : balance.equipment[kind];
     const capped = level >= areas[state.stage].cap;
-    const cost = capped ? 0 : Math.ceil(config.price * config.inflation ** (level - config.firstLevel));
+    const cost = capped ? 0 : Math.ceil(config.price * config.inflation ** (level - (config.firstLevel ?? 0)));
     const nextLevel = capped ? level : level + 1;
     return {
       level, cost, capped, affordable: !capped && state.money >= cost,
-      capacity: kind === 'gather' ? gatherCapacity(target, level) : capacity(kind, level),
-      nextCapacity: kind === 'gather' ? gatherCapacity(target, nextLevel) : capacity(kind, nextLevel),
+      capacity: equipmentCapacity(kind, target, level),
+      nextCapacity: equipmentCapacity(kind, target, nextLevel),
     };
   }
 
@@ -166,24 +195,21 @@ export function createGame({ now = 0, random = Math.random } = {}) {
   }
 
   function deliver(id) {
-    const index = state.orders.findIndex(order => order.id === id);
-    if (index < 0) return null;
-    const order = state.orders[index];
-    if (state.stock[order.item] < order.quantity) return null;
+    const order = state.order;
+    if (order.id !== id || state.stock[order.item] < order.quantity) return null;
     start();
     state.stock[order.item] -= order.quantity;
     state.money = clamp(state.money + order.reward);
     record('gold', order.reward);
     record('orders');
-    state.orders[index] = newOrder(order.tier, order);
+    state.order = newOrder();
     return order;
   }
 
   function replace(id) {
-    const index = state.orders.findIndex(order => order.id === id);
-    if (index < 0 || state.now < state.replaceAt) return false;
+    if (state.order.id !== id || state.now < state.replaceAt) return false;
     start();
-    state.orders[index] = newOrder(state.orders[index].tier, state.orders[index]);
+    state.order = newOrder(state.order.item);
     state.replaceAt = state.now + balance.order.cooldown;
     return true;
   }
@@ -246,14 +272,15 @@ export function createGame({ now = 0, random = Math.random } = {}) {
 
     for (const id of materialIds) {
       if (!state.levels.collect[id]) continue;
-      const total = fractions[id] + elapsed * capacity('collect', state.levels.collect[id]);
-      const whole = Math.floor(total / 1000);
-      fractions[id] = total - 1000 * whole;
+      const total = fractions[id] + (elapsed / 1000) * collectRate(id, state.levels.collect[id]);
+      // 境界付近の浮動小数点誤差だけを吸収し、その差も次回へ持ち越す。
+      const whole = Math.max(0, Math.floor(total + Math.min(0.0001, 8 * Number.EPSILON * Math.abs(total))));
+      fractions[id] = total - whole;
       record('gathered', creditStock(id, whole));
     }
     for (const slot of state.slots) {
       if (!slot.enabled) continue;
-      const rate = capacity('slot', slot.level);
+      const rate = slotRate(slot.level);
       const total = slot.fraction + elapsed * rate;
       const demand = Math.floor(total / 1000);
       slot.fraction = total - 1000 * demand;
@@ -270,7 +297,7 @@ export function createGame({ now = 0, random = Math.random } = {}) {
     deliver, replace, unlockArea, buyFinalRecipe, deliverFinal, buySlot, configureSlot,
     title: () => state.clear?.title ?? areas[state.stage].title,
     elapsed: () => state.startedAt === null ? 0 : state.now - state.startedAt,
-    ready: () => state.orders.filter(o => state.stock[o.item] >= o.quantity).length
+    ready: () => Number(state.stock[state.order.item] >= state.order.quantity)
       + Number(!state.clear && unlocked(goal.item) && state.stock[goal.item] >= goal.quantity),
   };
 }

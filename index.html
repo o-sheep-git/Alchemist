@@ -47,13 +47,11 @@
     <section id="orders-view" aria-labelledby="orders-heading">
       <div class="shell orders-header">
         <h2 id="orders-heading"><span data-icon="orders"></span>依頼 <b id="ready-count" hidden></b></h2>
-        <button class="orders-toggle" id="order-details" data-action="order-details" aria-expanded="false" aria-controls="order-list">詳細</button>
+        <button class="orders-toggle" id="order-toggle" data-action="order-toggle" aria-expanded="true" aria-controls="order-panel-body">たたむ</button>
       </div>
-      <div class="orders-scroll">
+      <div class="orders-scroll" id="order-panel-body">
         <div class="shell order-list" id="order-list">
-          <div data-tier-row="0"></div>
-          <div data-tier-row="1"></div>
-          <div data-tier-row="2"></div>
+          <div id="normal-order"></div>
           <div id="final-order" hidden></div>
         </div>
       </div>

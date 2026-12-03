@@ -23,8 +23,8 @@ function flashCraft(button) {
   craftFlashes.set(button, animation);
 }
 
-function render() {
-  ui.render(game, tab, area, recipe);
+function render(animateMoney = false) {
+  ui.render(game, tab, area, recipe, animateMoney);
 }
 
 function stopHold() {
@@ -71,8 +71,8 @@ function act(button) {
     case 'view-area':
       navigate('gather', Number(value));
       return;
-    case 'order-details':
-      ui.setOrderDetails(button.getAttribute('aria-expanded') !== 'true');
+    case 'order-toggle':
+      ui.setOrdersExpanded(button.getAttribute('aria-expanded') !== 'true');
       return;
     case 'area':
       stopHold();
@@ -124,7 +124,11 @@ function act(button) {
       break;
     case 'deliver': {
       const order = game.deliver(Number(value));
-      if (order) ui.announce(`納品完了 · +${compact(order.reward)} G`, 'upgrade');
+      if (order) {
+        render(true);
+        ui.celebrateDelivery(order.reward, button);
+        return;
+      }
       break;
     }
     case 'replace':
@@ -209,6 +213,7 @@ byId('next-goal').addEventListener('click', () => {
   if (clear) ui.showRecord(clear);
   else if (areas[stage + 1]) navigate('gather', stage + 1);
   else if (finalRecipe) {
+    ui.setOrdersExpanded(true);
     const finalOrder = byId('final-order').querySelector('.order-link');
     finalOrder.focus({ preventScroll: true });
     finalOrder.scrollIntoView({ block: 'nearest' });

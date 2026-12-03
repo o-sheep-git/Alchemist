@@ -42,7 +42,17 @@ export const goal = {
 export const balance = {
   equipment: {
     gather: { price: 140, inflation: 2.02, firstLevel: 1 },
-    collect: { initial: 1, growth: 2, price: 145, inflation: 1.86, firstLevel: 0 },
+    collect: {
+      // 素材ごとの autoCollect で初速・価格・価格倍率を上書きできる。
+      initial: 1, price: 145, inflation: 1.77,
+      growth: [
+        { through: 5, multiplier: 2 },
+        { through: 10, multiplier: 1.8 },
+        { through: 15, multiplier: 1.6 },
+        { through: 20, multiplier: 1.4 },
+        { through: 25, multiplier: 1.2 },
+      ],
+    },
     slot: { initial: 0.5, growth: 2, price: 850, inflation: 1.9, firstLevel: 1 },
   },
   slotPrices: [1200, 18000, 300000],
@@ -50,15 +60,14 @@ export const balance = {
   materialWeights: Object.fromEntries(Object.keys(materials).map(id => [id, 1])),
   order: {
     cooldown: 25000,
-    sizes: [1, 1.7, 2.6],
-    bonuses: [1, 1.09, 1.19],
-    payouts: [4, 15, 38, 125],
+    payouts: [6, 28, 69, 210],
     lotGrowth: [1, 1.35, 1.9, 2.8, 4.2, 6.3, 9, 13, 19, 27],
     lotGrowthStarts: [2, 7, 11, 15],
     recipeBonus: [1, 1.35, 1.6, 1.85],
-    quantitySpread: 0.16,
-    // 低難易度は基礎錬金を優先。中・高難易度では現在の段階の品を多めに出す。
-    preferredChance: [0.8, 0.63, 0.7],
+    quantitySpread: 0.24,
+    rewardSpread: 0.10,
+    targetSeconds: [40, 52, 45, 40],
+    basicChance: [1, 0.78, 0.70, 0.66],
   },
   // ページが開いている間の遅延を補う。異常に長い間隔は1回24時間まで。
   maxElapsed: 86400000,

@@ -72,7 +72,13 @@ try {
   await command('Page.enable');
   await command('Runtime.enable');
   await viewport(390, 844);
+  const firstOrder = await command('Page.addScriptToEvaluateOnNewDocument', { source: `
+    const originalRandom = Math.random;
+    let initialOrderDraws = 3;
+    Math.random = () => initialOrderDraws-- > 0 || window.repeatFirstOrder ? 0 : originalRandom();
+  ` });
   await load();
+  await command('Page.removeScriptToEvaluateOnNewDocument', firstOrder);
   await screenshot('mobile-start');
   const position = await evaluate(`(() => {
     const rect = document.querySelector('[data-action=gather]').getBoundingClientRect();
@@ -129,40 +135,65 @@ try {
       })()`);
       assert.equal(bounds[1], bounds[0], width + 'px ' + tab + ' に横スクロールがない');
       const dock = await evaluate(`(() => {
-        const rows = Array.from(document.querySelectorAll('.order-line'));
+        const rows = Array.from(document.querySelectorAll('#normal-order .order'));
         const panel = document.querySelector('.orders-scroll').getBoundingClientRect();
         return [rows.length, rows.every(row => row.getBoundingClientRect().bottom <= panel.bottom + 1)];
       })()`);
-      assert.deepEqual(dock, [3, true], '両画面で依頼3件が固定パネル内に収まる');
+      assert.deepEqual(dock, [1, true], '両画面で依頼1件が固定パネル内に収まる');
       if (width === 1280) await screenshot('desktop-' + tab);
     }
   }
-  console.log('320・360・390・430・1280px の両画面で横スクロールなし、固定パネルで通常依頼3件を表示');
-  const moneyAfterDelivery = await evaluate(`(() => {
+  console.log('320・360・390・430・1280px の両画面で横スクロールなし、固定パネルで通常依頼1件を表示');
+  const delivery = await evaluate(`(() => {
     document.querySelector('[data-tab=gather]').click();
-    const deliver = document.querySelector('.order.ready [data-action=deliver]');
-    const id = deliver.dataset.value;
-    deliver.click();
-    return {
-      money: Number(document.querySelector('#money').textContent),
+    window.repeatFirstOrder = true;
+    const button = document.querySelector('[data-action=deliver]');
+    const firstId = button.dataset.value;
+    const rect = button.getBoundingClientRect();
+    button.click();
+    const nextId = button.dataset.value;
+    const next = button.getBoundingClientRect();
+    const firstPayout = Number(document.querySelector('#money').title);
+    const ready = !button.disabled;
+    button.click();
+    const total = Number(document.querySelector('#money').title);
+    window.repeatFirstOrder = false;
+    return { firstId, nextId, secondId: button.dataset.value, firstPayout, total, ready,
       tab: document.querySelector('[aria-current=page]').dataset.tab,
-      replaced: !document.querySelector('[data-order="' + id + '"]')
+      stable: rect.x === next.x && rect.y === next.y && rect.width === next.width && rect.height === next.height,
+      sameButton: document.querySelector('[data-action=deliver]') === button,
+      reward: document.querySelector('#feedback').dataset.tone,
+      animating: button.getAnimations().length > 0,
     };
   })()`);
-  assert.ok(moneyAfterDelivery.money > 0);
-  assert.equal(moneyAfterDelivery.tab, 'gather');
-  assert.equal(moneyAfterDelivery.replaced, true);
+  assert.ok(delivery.firstPayout > 0);
+  assert.equal(delivery.total, delivery.firstPayout * 2, 'アニメーション中も続けて納品できる');
+  assert.notEqual(delivery.firstId, delivery.nextId);
+  assert.notEqual(delivery.nextId, delivery.secondId);
+  assert.equal(delivery.tab, 'gather');
+  assert.ok(delivery.ready && delivery.stable && delivery.sameButton);
+  assert.equal(delivery.reward, 'reward');
+  assert.equal(delivery.animating, true);
+  await wait(350);
+  assert.equal(await evaluate('Number(document.querySelector("#money").textContent)'), delivery.total);
 
   await viewport(320, 568);
-  await evaluate(`document.querySelector('#order-details').click();`);
+  assert.equal(await evaluate(`(() => {
+    const toggle = document.querySelector('#order-toggle');
+    const dock = document.querySelector('#workshop-dock');
+    const before = dock.offsetHeight;
+    toggle.click();
+    return toggle.getAttribute('aria-expanded') === 'false'
+      && document.querySelector('#order-panel-body').hidden && dock.offsetHeight < before;
+  })()`), true, '固定パネルをたたむと表示領域が広がる');
+  await evaluate(`document.querySelector('#order-toggle').click();`);
   assert.equal(await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
     const button = Array.from(document.querySelectorAll('#gather-view .upgrade-button')).at(-1);
     button.scrollIntoView({ block: 'end' });
     const rect = button.getBoundingClientRect();
     resolve(rect.top >= document.querySelector('.masthead').getBoundingClientRect().bottom
       && rect.bottom <= document.querySelector('#workshop-dock').getBoundingClientRect().top);
-  })))`), true, '詳細を開いた状態でも画面末尾の設備ボタンまでスクロールできる');
-  await evaluate(`document.querySelector('#order-details').click();`);
+  })))`), true, 'パネルを開いた状態でも画面末尾の設備ボタンまでスクロールできる');
 
   await viewport(360, 780);
   assert.equal(await evaluate(`(() => {
@@ -178,7 +209,6 @@ try {
     const before = scrollY;
     choice.click();
     const shift = Math.abs(scrollY - before);
-    document.querySelector('#order-details').click();
     return {
       visible: document.querySelectorAll('.recipe-choice').length,
       locked: document.querySelectorAll('.recipe-choice.locked').length,
@@ -192,7 +222,7 @@ try {
   const { shift, ...selection } = selectedLocked;
   assert.deepEqual(selection, { visible: 6, locked: 3, singleDetail: true, selected: true, areaLink: true, canReplace: true });
   assert.ok(shift < 44, 'レシピ再選択時のスクロール移動量: ' + shift + 'px');
-  await evaluate(`document.querySelector('#order-details').click();`);
+
 
   const trace = [];
   const result = simulate(42, policies.fastest, trace);
@@ -262,11 +292,7 @@ try {
           break;
         }
         case 'deliver': click('deliver', a); break;
-        case 'replace':
-          if (document.querySelector('#order-details').getAttribute('aria-expanded') !== 'true') click('order-details');
-          click('replace', a);
-          click('order-details');
-          break;
+        case 'replace': click('replace', a); break;
         case 'unlockArea':
           area(a); click('unlock', a);
           if (a === 3) {
