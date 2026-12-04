@@ -31,9 +31,12 @@ for (let level = 2; level <= maxEquipmentLevel; level++) {
   collectGrowth[level] = collectGrowth[level - 1] * band.multiplier;
 }
 
+const regionalRecipes = areas.map((_, stage) =>
+  Object.keys(recipes).filter(id => id !== goal.item && recipes[id].stage === stage));
+
 const collectors = Object.fromEntries(materialIds.map(id => [id, {
   initial: materials[id].autoCollect?.initial ?? collectConfig.initial,
-  price: materials[id].autoCollect?.price ?? collectConfig.price,
+  price: materials[id].autoCollect?.price ?? collectConfig.price * materials[id].value,
   inflation: materials[id].autoCollect?.inflation ?? collectConfig.inflation,
 }]));
 
@@ -45,11 +48,11 @@ export function createGame({ now = 0, random = Math.random } = {}) {
   const state = {
     money: 0, stage: 0, finalRecipe: false, stock: emptyInventory(Object.keys(items)),
     levels: { gather: balance.equipment.gather.firstLevel, collect: emptyInventory(materialIds) },
-    slots: [], order: null, nextOrderId: 1, replaceAt: now, now, startedAt: null, clear: null,
+    slots: [], orders: [], nextOrderId: 1, replaceAt: now, now, startedAt: null, clear: null,
     stats: { orders: 0, gold: 0, gathered: 0, crafted: 0, gatherTaps: 0, craftTaps: 0 },
   };
   const fractions = emptyInventory(materialIds);
-  state.order = newOrder();
+  state.orders.push(newOrder(0));
 
   function start() {
     state.startedAt ??= state.now;
@@ -70,32 +73,31 @@ export function createGame({ now = 0, random = Math.random } = {}) {
       && (id !== goal.item || state.finalRecipe);
   }
 
-  function newOrder(excludedItem) {
+  function newOrder(region, excludedItem) {
     const config = balance.order;
     const stage = state.stage;
-    const eligible = Object.keys(recipes).filter(id => id !== goal.item && id !== excludedItem && unlocked(id));
-    const basic = eligible.filter(id => recipes[id].stage === 0);
-    const advanced = eligible.filter(id => recipes[id].stage > 0);
-    const pool = advanced.length && random() >= config.basicChance[stage] ? advanced : basic;
+    const pool = regionalRecipes[region].filter(id => id !== excludedItem);
     const item = pool[Math.floor(random() * pool.length)];
     const recipe = recipes[item];
     const rates = Object.entries(recipeMaterials[item]).map(([id, needed]) => {
-      const region = materialArea[id];
-      const manual = gatherCapacity(region);
+      const source = materialArea[id];
+      const manual = gatherCapacity(source);
       const auto = collectRate(id, state.levels.collect[id]);
       return { scale: 1 + Math.floor(Math.log2(Math.max(manual, auto))),
-        perSecond: (manual / areas[region].materials.length + auto) / needed };
+        perSecond: (manual / areas[source].materials.length + auto) / needed };
     });
     const bottleneck = Math.min(...rates.map(rate => rate.scale));
     const growthIndex = Math.max(0, Math.min(config.lotGrowth.length - 1, bottleneck - config.lotGrowthStarts[stage]));
     const variation = 1 + (2 * random() - 1) * config.quantitySpread;
-    const requested = Math.round(recipe.lot[stage] * config.lotGrowth[growthIndex] * variation);
+    const introductory = stage === 0 && bottleneck === 1;
+    const scale = introductory ? 1 : config.lotMultiplier[stage];
+    const requested = Math.round(recipe.lot[stage] * config.lotGrowth[growthIndex] * scale * variation);
     const cap = Math.floor(Math.min(...rates.map(rate => rate.perSecond)) * config.targetSeconds[stage]);
     const quantity = Math.max(1, Math.min(requested, cap));
     const premium = 1 + (2 * random() - 1) * config.rewardSpread;
     const reward = Math.ceil(orderValues[item] * quantity * config.payouts[stage]
       * config.recipeBonus[recipe.stage] * premium);
-    return { id: state.nextOrderId++, item, quantity, reward };
+    return { id: state.nextOrderId++, region, item, quantity, reward };
   }
 
   function equipmentCapacity(kind, target, level) {
@@ -110,11 +112,11 @@ export function createGame({ now = 0, random = Math.random } = {}) {
   }
 
   function gatherCapacity(stage, level = state.levels.gather) {
-    return Math.floor(areas[stage].gatherGrowth ** (level - 1));
+    return Math.round(areas[stage].gatherGrowth ** (level - 1));
   }
 
-  function manualCraftLimit() {
-    return areas[state.stage].manualCraftLimit;
+  function manualCraftLimit(id) {
+    return unlocked(id) ? recipes[id].manual[state.stage] : 0;
   }
 
   function levelOf(kind, target) {
@@ -186,7 +188,7 @@ export function createGame({ now = 0, random = Math.random } = {}) {
   }
 
   function craft(id) {
-    const quantity = produce(id, manualCraftLimit());
+    const quantity = produce(id, manualCraftLimit(id));
     if (quantity) {
       start();
       record('craftTaps');
@@ -195,21 +197,23 @@ export function createGame({ now = 0, random = Math.random } = {}) {
   }
 
   function deliver(id) {
-    const order = state.order;
-    if (order.id !== id || state.stock[order.item] < order.quantity) return null;
+    const order = state.orders.find(entry => entry.id === id);
+    if (!order || state.stock[order.item] < order.quantity) return null;
     start();
     state.stock[order.item] -= order.quantity;
     state.money = clamp(state.money + order.reward);
     record('gold', order.reward);
     record('orders');
-    state.order = newOrder();
+    state.orders[order.region] = newOrder(order.region);
     return order;
   }
 
   function replace(id) {
-    if (state.order.id !== id || state.now < state.replaceAt) return false;
+    if (state.now < state.replaceAt) return false;
+    const order = state.orders.find(entry => entry.id === id);
+    if (!order) return false;
     start();
-    state.order = newOrder(state.order.item);
+    state.orders[order.region] = newOrder(order.region, order.item);
     state.replaceAt = state.now + balance.order.cooldown;
     return true;
   }
@@ -220,6 +224,7 @@ export function createGame({ now = 0, random = Math.random } = {}) {
     start();
     state.money -= next.price;
     state.stage = target;
+    state.orders.push(newOrder(target));
     return true;
   }
 
@@ -297,7 +302,7 @@ export function createGame({ now = 0, random = Math.random } = {}) {
     deliver, replace, unlockArea, buyFinalRecipe, deliverFinal, buySlot, configureSlot,
     title: () => state.clear?.title ?? areas[state.stage].title,
     elapsed: () => state.startedAt === null ? 0 : state.now - state.startedAt,
-    ready: () => Number(state.stock[state.order.item] >= state.order.quantity)
+    ready: () => state.orders.filter(order => state.stock[order.item] >= order.quantity).length
       + Number(!state.clear && unlocked(goal.item) && state.stock[goal.item] >= goal.quantity),
   };
 }

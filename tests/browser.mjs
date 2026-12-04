@@ -125,6 +125,10 @@ try {
   assert.equal(await potions(), crafted, '指を離すと錬金が止まる');
   console.log('Chrome のタッチ入力で採集と錬金の長押し・解放、採集の単発・中断を確認');
 
+  const gatherAboveDock = () => evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+    const rect = document.querySelector('#gather-view [data-action=gather]').getBoundingClientRect();
+    resolve(window.scrollY === 0 && rect.bottom <= document.querySelector('#workshop-dock').getBoundingClientRect().top);
+  })))`);
   await screenshot('mobile-craft');
   for (const [width, height] of [[320, 568], [360, 780], [390, 844], [430, 900], [1280, 950]]) {
     await viewport(width, height, width < 500);
@@ -135,11 +139,12 @@ try {
       })()`);
       assert.equal(bounds[1], bounds[0], width + 'px ' + tab + ' に横スクロールがない');
       const dock = await evaluate(`(() => {
-        const rows = Array.from(document.querySelectorAll('#normal-order .order'));
+        const rows = Array.from(document.querySelectorAll('#order-list > .order:not([hidden])'));
         const panel = document.querySelector('.orders-scroll').getBoundingClientRect();
         return [rows.length, rows.every(row => row.getBoundingClientRect().bottom <= panel.bottom + 1)];
       })()`);
       assert.deepEqual(dock, [1, true], '両画面で依頼1件が固定パネル内に収まる');
+      if (tab === 'gather') assert.equal(await gatherAboveDock(), true, width + 'px幅の初期画面でスクロールせず採集できる');
       if (width === 1280) await screenshot('desktop-' + tab);
     }
   }
@@ -295,6 +300,8 @@ try {
         case 'replace': click('replace', a); break;
         case 'unlockArea':
           area(a); click('unlock', a);
+          const regionLabels = Array.from(document.querySelectorAll('#order-list > .order:not([hidden]) .order-region'), node => node.textContent);
+          if (regionLabels.join(',') !== ['草原', '森', '鉱洞', '丘'].slice(0, a + 1).join(',')) throw new Error('依頼枠がエリア順に増えていません');
           if (a === 3) {
             if (document.querySelector('#final-order').hidden) throw new Error('最終依頼が表示されていません');
             click('ingredient', 'golden_elixir');
@@ -332,8 +339,17 @@ try {
   await screenshot('mobile-clear');
   await evaluate(`document.querySelector('#continue').click();
     document.querySelector('[data-tab=gather]').click();
-    document.querySelector('[data-action=gather]').click();
-    document.querySelector('#next-goal').click();`);
+    document.querySelector('#gather-view [data-action=gather]').click();
+    window.scrollTo(0, 0);`);
+  await viewport(320, 568);
+  assert.equal(await gatherAboveDock(), true, '320×568で最終依頼を含む5枠があっても、上部の採集ボタンを操作できる');
+  const smallImage = await evaluate('document.querySelector(".field-art").getBoundingClientRect().height');
+  await viewport(390, 844);
+  assert.equal(await gatherAboveDock(), true);
+  const bigImage = await evaluate('document.querySelector(".field-art").getBoundingClientRect().height');
+  assert.ok(bigImage > smallImage, '画面の高さに合わせてエリア画像を広げる');
+  await screenshot('mobile-late');
+  await evaluate(`document.querySelector('#next-goal').click();`);
   assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("#record dd"), node => node.textContent)'), record);
   await evaluate(`document.querySelector('#clear-restart').click(); document.querySelector('#cancel-reset').click();`);
   assert.equal(await evaluate('document.querySelector("#clear-dialog").open'), true);

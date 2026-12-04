@@ -156,7 +156,7 @@ function orderCard(final = false) {
     <button class="order-link" data-action="ingredient">
       <span class="order-icon"></span>
       <span class="order-item"><strong></strong>
-        <span class="order-quantity"><b data-field="order-stock"></b><span data-field="order-target"></span></span>
+        <span class="order-meta"><span class="order-quantity"><b data-field="order-stock"></b><span data-field="order-target"></span></span><span class="order-region"></span></span>
       </span>
     </button>
     <strong class="order-reward"></strong>
@@ -168,7 +168,7 @@ function orderCard(final = false) {
 
 function paintOrder(card, order, game) {
   const { state } = game;
-  const { id, item, quantity, reward } = order;
+  const { id, item, quantity, reward, region } = order;
   const final = id === 'final';
   const stock = state.stock[item];
   const ready = stock >= quantity && !(final && state.clear);
@@ -181,6 +181,7 @@ function paintOrder(card, order, game) {
     attribute(link, 'title', final ? goal.order : recipes[item].order);
     link.querySelector('.order-icon').innerHTML = itemIcon(item);
     text(link.querySelector('strong'), items[item].name);
+    text(link.querySelector('.order-region'), final ? '' : areas[region].shortName);
     const target = card.querySelector('[data-field="order-target"]');
     attribute(target, 'title', '必要数 ' + fullNumber.format(quantity));
     text(target, ' / ' + compact(quantity));
@@ -229,9 +230,10 @@ export function createUI() {
   let gatherKey;
   let craftKey;
   let lastRecipe;
-  const normal = byId('normal-order');
   const final = byId('final-order');
-  normal.innerHTML = orderCard();
+  const list = byId('order-list');
+  final.insertAdjacentHTML('beforebegin', areas.map(() => orderCard()).join(''));
+  const normalCards = Array.from(list.querySelectorAll('.order'));
   final.innerHTML = orderCard(true);
   const orderToggle = byId('order-toggle');
   const orderPanel = byId('order-panel-body');
@@ -289,7 +291,7 @@ export function createUI() {
     if (game !== lastGame) {
       gatherKey = craftKey = lastRecipe = null;
       byId('craft-view').replaceChildren();
-      delete normal.firstElementChild.dataset.order;
+      for (const card of normalCards) delete card.dataset.order;
       setOrdersExpanded(true);
       rewardGlow?.cancel();
       payoutMotion?.cancel();
@@ -366,8 +368,8 @@ export function createUI() {
       paintEquipment(root, game);
     } else if (tab === 'craft') {
       paintEquipment(root, game);
-      const capacity = game.manualCraftLimit();
       for (const card of root.querySelectorAll('[data-recipe]')) {
+        const capacity = game.manualCraftLimit(card.dataset.recipe);
         const available = game.craftable(card.dataset.recipe);
         const count = Math.min(available, capacity);
         const button = card.querySelector('[data-action="craft"]');
@@ -397,7 +399,11 @@ export function createUI() {
       }
     }
 
-    paintOrder(normal.firstElementChild, state.order, game);
+    for (const [index, card] of normalCards.entries()) {
+      const order = state.orders[index];
+      card.hidden = !order;
+      if (order) paintOrder(card, order, game);
+    }
     final.hidden = Boolean(next);
     if (!next) paintOrder(final.firstElementChild, { ...goal, id: 'final' }, game);
   }
