@@ -130,7 +130,7 @@ try {
     resolve(window.scrollY === 0 && rect.bottom <= document.querySelector('#workshop-dock').getBoundingClientRect().top);
   })))`);
   await screenshot('mobile-craft');
-  for (const [width, height] of [[320, 568], [360, 780], [390, 844], [430, 900], [1280, 950]]) {
+  for (const [width, height] of [[320, 568], [360, 640], [360, 780], [390, 844], [430, 900], [1280, 950]]) {
     await viewport(width, height, width < 500);
     for (const tab of ['craft', 'gather']) {
       const bounds = await evaluate(`(() => {
@@ -141,14 +141,14 @@ try {
       const dock = await evaluate(`(() => {
         const rows = Array.from(document.querySelectorAll('#order-list > .order:not([hidden])'));
         const panel = document.querySelector('.orders-scroll').getBoundingClientRect();
-        return [rows.length, rows.every(row => row.getBoundingClientRect().bottom <= panel.bottom + 1)];
+        return [rows.length, panel.height, rows.every(row => row.getBoundingClientRect().bottom <= panel.bottom + 1)];
       })()`);
-      assert.deepEqual(dock, [1, true], '両画面で依頼1件が固定パネル内に収まる');
+      assert.deepEqual(dock, [1, 108, true], '通常依頼が1件のときもパネルを2枠分に固定する');
       if (tab === 'gather') assert.equal(await gatherAboveDock(), true, width + 'px幅の初期画面でスクロールせず採集できる');
       if (width === 1280) await screenshot('desktop-' + tab);
     }
   }
-  console.log('320・360・390・430・1280px の両画面で横スクロールなし、固定パネルで通常依頼1件を表示');
+  console.log('320・360・390・430・1280pxで横スクロールなし、2枠分のパネルを開いたまま採集可能');
   const delivery = await evaluate(`(() => {
     document.querySelector('[data-tab=gather]').click();
     window.repeatFirstOrder = true;
@@ -302,6 +302,23 @@ try {
           area(a); click('unlock', a);
           const regionLabels = Array.from(document.querySelectorAll('#order-list > .order:not([hidden]) .order-region'), node => node.textContent);
           if (regionLabels.join(',') !== ['草原', '森', '鉱洞', '丘'].slice(0, a + 1).join(',')) throw new Error('依頼枠がエリア順に増えていません');
+          const panel = document.querySelector('#order-panel-body');
+          const rows = Array.from(document.querySelectorAll('#order-list > .order:not([hidden])'));
+          panel.scrollTop = 0;
+          const boundary = panel.getBoundingClientRect().bottom;
+          if (panel.clientHeight !== 108 || rows[1].getBoundingClientRect().bottom !== boundary) {
+            throw new Error('パネルが2枠分に収まっていません');
+          }
+          if (a >= 2) {
+            const total = a === 3 ? '全5件' : '全3件';
+            if (document.querySelector('#orders-more').textContent !== total) throw new Error('一覧の依頼件数が一致しません');
+            if (rows[2].getBoundingClientRect().top < boundary) throw new Error('3枠目が初期表示に見えています');
+            panel.scrollTop = rows[2].offsetTop - rows[0].offsetTop;
+            if (rows[2].getBoundingClientRect().bottom > boundary || panel.scrollTop <= 0) {
+              throw new Error('依頼一覧をスクロールして3枠目を表示できません');
+            }
+            panel.scrollTop = 0;
+          }
           if (a === 3) {
             if (document.querySelector('#final-order').hidden) throw new Error('最終依頼が表示されていません');
             click('ingredient', 'golden_elixir');
@@ -347,7 +364,7 @@ try {
   await viewport(390, 844);
   assert.equal(await gatherAboveDock(), true);
   const bigImage = await evaluate('document.querySelector(".field-art").getBoundingClientRect().height');
-  assert.ok(bigImage > smallImage, '画面の高さに合わせてエリア画像を広げる');
+  assert.deepEqual([smallImage, bigImage], [76, 76], '画面の高さが変わってもエリア画像は76pxで固定');
   await screenshot('mobile-late');
   await evaluate(`document.querySelector('#next-goal').click();`);
   assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("#record dd"), node => node.textContent)'), record);

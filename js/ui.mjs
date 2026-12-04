@@ -339,6 +339,10 @@ export function createUI() {
     const readyCount = byId('ready-count');
     readyCount.hidden = !ready;
     text(readyCount, ready);
+    const orderCount = state.orders.length + Number(!next);
+    const ordersMore = byId('orders-more');
+    ordersMore.hidden = orderCount <= 2;
+    text(ordersMore, `全${orderCount}件`);
 
     const price = next?.price ?? (!state.finalRecipe ? goal.price : 0);
     const label = state.clear ? '一人前の錬金術師' : next ? next.name + 'を解放'
