@@ -79,7 +79,20 @@ try {
   ` });
   await load();
   await command('Page.removeScriptToEvaluateOnNewDocument', firstOrder);
+  await evaluate(`document.querySelector('[data-action=dismiss-note]').click();`);
+  assert.equal(await evaluate('document.querySelector("#start-note").hidden'), true);
   await screenshot('mobile-start');
+  const gatherAboveDock = () => evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+    const rect = document.querySelector('#gather-view [data-action=gather]').getBoundingClientRect();
+    resolve(window.scrollY === 0 && rect.bottom <= document.querySelector('#workshop-dock').getBoundingClientRect().top);
+  })))`);
+  const imageHeight = () => evaluate('document.querySelector(".field-art").getBoundingClientRect().height');
+  assert.equal(await gatherAboveDock(), true, '390×844で案内を閉じると、スクロールせずに採集できる');
+  assert.equal(await imageHeight(), 150);
+  await viewport(390, 700);
+  assert.equal(await gatherAboveDock(), true, '390×700でも案内を閉じると、スクロールせずに採集できる');
+  assert.equal(await imageHeight(), 150);
+  await screenshot('mobile-start-short');
   const position = await evaluate(`(() => {
     const rect = document.querySelector('[data-action=gather]').getBoundingClientRect();
     return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
@@ -125,10 +138,6 @@ try {
   assert.equal(await potions(), crafted, '指を離すと錬金が止まる');
   console.log('Chrome のタッチ入力で採集と錬金の長押し・解放、採集の単発・中断を確認');
 
-  const gatherAboveDock = () => evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
-    const rect = document.querySelector('#gather-view [data-action=gather]').getBoundingClientRect();
-    resolve(window.scrollY === 0 && rect.bottom <= document.querySelector('#workshop-dock').getBoundingClientRect().top);
-  })))`);
   await screenshot('mobile-craft');
   for (const [width, height] of [[320, 568], [360, 640], [360, 780], [390, 844], [430, 900], [1280, 950]]) {
     await viewport(width, height, width < 500);
@@ -144,11 +153,11 @@ try {
         return [rows.length, panel.height, rows.every(row => row.getBoundingClientRect().bottom <= panel.bottom + 1)];
       })()`);
       assert.deepEqual(dock, [1, 108, true], '通常依頼が1件のときもパネルを2枠分に固定する');
-      if (tab === 'gather') assert.equal(await gatherAboveDock(), true, width + 'px幅の初期画面でスクロールせず採集できる');
+      if (tab === 'gather' && height >= 700) assert.equal(await gatherAboveDock(), true, width + 'px幅の初期画面でスクロールせず採集できる');
       if (width === 1280) await screenshot('desktop-' + tab);
     }
   }
-  console.log('320・360・390・430・1280pxで横スクロールなし、2枠分のパネルを開いたまま採集可能');
+  console.log('320・360・390・430・1280pxで横スクロールなし、390×700と390×844で案内を閉じた直後に採集可能');
   const delivery = await evaluate(`(() => {
     document.querySelector('[data-tab=gather]').click();
     window.repeatFirstOrder = true;
@@ -359,12 +368,17 @@ try {
     document.querySelector('#gather-view [data-action=gather]').click();
     window.scrollTo(0, 0);`);
   await viewport(320, 568);
-  assert.equal(await gatherAboveDock(), true, '320×568で最終依頼を含む5枠があっても、上部の採集ボタンを操作できる');
-  const smallImage = await evaluate('document.querySelector(".field-art").getBoundingClientRect().height');
+  assert.equal(await evaluate(`(() => {
+    const button = document.querySelector('#gather-view [data-action=gather]');
+    button.scrollIntoView({ block: 'center' });
+    const rect = button.getBoundingClientRect();
+    return rect.top >= 0 && rect.bottom <= document.querySelector('#workshop-dock').getBoundingClientRect().top;
+  })()`), true, '320×568ではスクロールして採集ボタン全体を表示できる');
+  assert.equal(await imageHeight(), 150);
   await viewport(390, 844);
+  await evaluate('window.scrollTo(0, 0)');
   assert.equal(await gatherAboveDock(), true);
-  const bigImage = await evaluate('document.querySelector(".field-art").getBoundingClientRect().height');
-  assert.deepEqual([smallImage, bigImage], [76, 76], '画面の高さが変わってもエリア画像は76pxで固定');
+  assert.equal(await imageHeight(), 150);
   await screenshot('mobile-late');
   await evaluate(`document.querySelector('#next-goal').click();`);
   assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("#record dd"), node => node.textContent)'), record);
